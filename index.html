@@ -210,8 +210,13 @@ let STORY = STORY_HOSP, NOTE_ROOMS = NOTES_HOSP;
 <script>
 // ผังโรงพยาบาลสุ่มใหม่ทุกเกมจาก seed ทุกเครื่องคำนวณได้ผังเดียวกัน
 // โครง: ห้องสามแถบ (บน กลาง ล่าง) คั่นด้วยทางเดินขวางสองเส้น และทางเดินตั้ง 3-4 เส้นในแถบกลาง
-const CELL = 2.4, THIN = 0.25, WALL_H = 2.8, GH = 21, thinY = new Set([0, 5, 7, 13, 15, 20]);
-const YS = [0]; for (let i = 0; i < GH; i++) YS.push(YS[i] + (thinY.has(i) ? THIN : CELL));
+const CELL = 2.4, THIN = 0.25, WALL_H = 2.8;
+let GH = 0, thinY = new Set(), YS = [0], HJ = [], BJ = []; // HJ = ทางเดินขวาง [แถวแรก แถวท้าย] BJ = แถบห้อง [แถวแรก แถวท้าย]
+function setRows(nb, halls) { // nb แถบห้อง คั่นด้วยทางเดินกว้าง halls[k] ช่อง
+  thinY = new Set(); YS = [0]; HJ = []; BJ = []; const thin = () => { thinY.add(YS.length - 1); YS.push(YS[YS.length - 1] + THIN); }, rows = n => { const a = YS.length - 1; for (let k = 0; k < n; k++) YS.push(YS[YS.length - 1] + CELL); return [a, a + n - 1]; };
+  thin(); for (let b = 0; b < nb; b++) { BJ.push(rows(b && b < nb - 1 ? 5 : 4)); thin(); if (b < nb - 1) { HJ.push(rows(halls[b])); thin(); } } GH = YS.length - 1;
+}
+setRows(3, [1, 1]);
 let GW = 0, XS = [0], thinX = new Set(), grid = new Uint8Array(0), roomAt = [], ROOMS = [], DOORS = [], SHUTTER = [0, 0], EXIT = [0, 0]; // grid: 0 กำแพง 1 ทางเดิน 2 ห้อง 3 ช่องประตู
 let LEAVES = [], doorOpen = new Uint8Array(0), leafAt = new Int8Array(0), LOCKERS = [], FUSEBOX, LEVERS = [], KEYPAD, BATTERY_SPOTS = [], SPAWNS = [[5, 5]], ITEM_SPOTS = [], NOTE_SPOTS = [], WRITE_SPOTS = [], HALL_PROPS = [], LAMP_SPOTS = [], BLOOD_SPOTS = [], bigCells = [];
 const cx = i => (XS[i] + XS[i + 1]) / 2, cz = j => (YS[j] + YS[j + 1]) / 2;
@@ -226,33 +231,36 @@ const ROOMS_WILD = [
   ['A', 'ศาลาสวดศพ', 0xb9a78c, 4], ['B', 'ลานหลุมศพ', 0xb0b4a4, 4], ['C', 'ศาลพระภูมิร้าง', 0xb4b0a0, 4], ['D', 'หลุมศพเด็ก', 0xb6aca0, 4], ['E', 'กุฏิหลวงตา', 0xa89a80, 3], ['F', 'เชิงตะกอน', 0x8f8a84, 4], ['G', 'บ่อล้างศพ', 0xa2aca8, 3], ['I', 'หอไตร', 0xb09a78, 4], ['J', 'หอระฆัง', 0xaeb0a4, 4],
   ['K', 'โรงครัววัด', 0xa09478, 4], ['L', 'ลานหน้าซุ้มประตู', 0xaaa89c, 4], ['M', 'ศาลาเก็บอัฐิ', 0xbcb0a2, 4], ['N', 'ดงไผ่', 0xa4ac94, 4], ['O', 'ต้นไทรผูกผ้า', 0xa8a698, 4], ['P', 'ลานตากผ้าห่อศพ', 0xb2b0a6, 4], ['Q', 'บ้านสัปเหร่อ', 0x9c8a70, 4], ['R', 'ศาลาปี่พาทย์', 0xb09c80, 4], ['S', 'โรงโลงร้าง', 0xa8a294, 4],
 ];
-// นิสัยของผัง สุ่มทุกเกม: 0 ทางแคบซับซ้อน 1 โล่ง ห้องทะลุถึงกัน 2 มีลานใหญ่ตรงกลาง
+// โครงผัง ฝังอยู่ใน seed: 0 ทางแคบซับซ้อน 1 โล่ง ห้องทะลุถึงกัน 2 ลานกลาง 3 ถนนกว้างยาวเส้นเดียว
+// 4 บล็อกสี่เหลี่ยมทางสามเส้น 5 สองปีกเยื้องกัน 6 วงแหวนรอบลานใหญ่ 7 โถงกว้างหนึ่งข้าง ทางแคบอีกข้าง
+const KINDS = 8; function kindOf(seed) { return (rng(seed ^ 0x3b7)() * KINDS) | 0; }
 let LAYOUT = 0, PLAZA = null;
 let WILD = false, ROOM_DEFS = ROOMS_HOSP;
 const at = (i, j) => (i < 0 || j < 0 || i >= GW || j >= GH) ? 0 : grid[j * GW + i];
 const roomById = id => ROOMS.find(r => r.id === id);
 function genSkeleton(seed) {
   const r = rng(seed ^ 0x51f3), pick = n => r() * n | 0, def = Object.fromEntries(ROOM_DEFS.map(d => [d[0], d]));
-  LAYOUT = pick(3); PLAZA = null;
+  PLAZA = null; { const t = pick(2), h = 2 + pick(2); if (LAYOUT === 3) setRows(2, [3]); else if (LAYOUT === 4) setRows(4, [1, 1, 1]); else setRows(3, LAYOUT === 7 ? (t ? [h, 1] : [1, h]) : [1, 1]); } const nb = BJ.length, step = LAYOUT === 5 ? 5 + pick(2) : 0, flip = pick(2);
   for (let guard = 0; ; guard++) {
-    const pw = LAYOUT === 2 ? 4 + pick(2) : 1, N = 29 + pick(3) + (pw > 1 ? pw - 2 : 0), rest = shuffle(ROOM_DEFS.map(d => d[0]).filter(k => k !== 'A' && k !== 'L'), r);
-    const bands = [shuffle(['A', ...rest.slice(0, 5)], r), shuffle(rest.slice(5, 11), r), shuffle(['L', ...rest.slice(11)], r)];
-    const cuts = r() < .72 ? [1 + pick(3), 0] : [3]; if (cuts.length > 1) cuts[1] = Math.min(5, cuts[0] + 1 + pick(3)); // ทางเดินตั้งอยู่หน้าห้องลำดับที่เท่าไร
-    const big = pw > 1 ? cuts[pick(cuts.length)] : -1; let pu = -1; const plan = [], bound = new Set(); let bad = false; const halls = [];
+    const pw = LAYOUT === 2 ? 4 + pick(2) : LAYOUT === 6 ? 7 : 1, N = LAYOUT === 3 ? 38 + pick(3) : LAYOUT === 4 ? 22 + pick(3) : LAYOUT === 5 ? 33 + pick(2) : LAYOUT === 6 ? 32 + pick(2) : 29 + pick(3) + (pw > 1 ? pw - 2 : 0), rest = shuffle(ROOM_DEFS.map(d => d[0]).filter(k => k !== 'A' && k !== 'L'), r);
+    const count = [[6, 6, 6], [6, 6, 6], [6, 6, 6], [9, 9], [5, 4, 4, 5], [6, 6, 6], [7, 4, 7], [6, 6, 6]][LAYOUT]; let taken = 0; const bands = count.map((n, b) => { const e = b === 0 ? ['A'] : b === nb - 1 ? ['L'] : [], m = n - e.length; taken += m; return shuffle([...e, ...rest.slice(taken - m, taken)], r); });
+    let pu = -1; const plan = [], bound = new Set(), halls = []; let bad = false;
     bands.forEach((ids, b) => {
-      const W = ids.map(k => def[k][3]), room = b === 1 ? N - 1 - cuts.length - pw : N; let slack = room - W.reduce((x, y) => x + y, 0); if (slack < 0) { bad = true; return; }
+      const inner = b > 0 && b < nb - 1; let cuts = []; // ทางเดินตั้งอยู่หน้าห้องลำดับที่เท่าไร
+      if (inner) { if (LAYOUT === 6) cuts = [1 + pick(3)]; else if (LAYOUT === 4) cuts = r() < .8 ? [1 + pick(3)] : []; else { cuts = r() < .72 ? [1 + pick(3), 0] : [3]; if (cuts.length > 1) cuts[1] = Math.min(5, cuts[0] + 1 + pick(3)); } }
+      const big = pw > 1 && inner ? cuts[pick(cuts.length)] : -1, off = step && !inner && (b === 0) === !!flip ? step : 0, W = ids.map(k => def[k][3]), room = inner ? N - 2 - cuts.length - (big >= 0 ? pw - 1 : 0) : N - (inner ? 0 : step); let slack = room - W.reduce((x, y) => x + y, 0); if (slack < 0) { bad = true; return; }
       for (let g = 0; slack > 0 && g < 400; g++) { const q = pick(ids.length); if (W[q] < 6) { W[q]++; slack--; } } if (slack) { bad = true; return; }
-      let u = 0; if (b === 1) { halls.push(0); u = 1; bound.add(1); } ids.forEach((k, q) => { if (b === 1 && cuts.includes(q)) { halls.push(u); if (q === big) { pu = u; u += pw; } else u++; bound.add(u); } plan.push({ k, b, u, w: W[q] }); u += W[q]; if (u < N) bound.add(u); }); if (b === 1) halls.push(u);
+      let u = off; if (off) bound.add(off); if (inner) { halls.push([b, 0, 1]); u = 1; bound.add(1); } ids.forEach((k, q) => { if (inner && cuts.includes(q)) { const w = q === big ? pw : 1; halls.push([b, u, w]); if (w > 1) pu = u; u += w; bound.add(u); } plan.push({ k, b, u, w: W[q] }); u += W[q]; if (u < N) bound.add(u); }); if (inner) halls.push([b, u, 1]);
     });
     if (bad) continue; const mid = k => { const q = plan.find(o => o.k === k); return [(q.u + q.w / 2) * CELL, q.b * 12]; }, far = (a, b) => { const [x, y] = mid(a), [X, Y] = mid(b); return Math.hypot(x - X, y - Y); };
     if (guard < 60 && (far('J', 'S') < 24 || far('A', 'L') < 24 || far('F', 'A') < 16)) continue; // ของสำคัญต้องอยู่ห่างกัน ทุกคนจะได้เดินทั่ว
     XS = [0, THIN]; thinX = new Set([0]); const col = []; for (let u = 0; u < N; u++) { if (u && bound.has(u)) { thinX.add(XS.length - 1); XS.push(XS[XS.length - 1] + THIN); } col.push(XS.length - 1); XS.push(XS[XS.length - 1] + CELL); } thinX.add(XS.length - 1); XS.push(XS[XS.length - 1] + THIN); GW = XS.length - 1;
     grid = new Uint8Array(GW * GH); roomAt = new Array(GW * GH).fill(null); leafAt = new Int8Array(GW * GH).fill(-1);
     const carve = (a, b, c, d, v, room) => { for (let j = b; j <= d; j++) for (let i = a; i <= c; i++) { grid[j * GW + i] = v; roomAt[j * GW + i] = room; } };
-    carve(1, 6, GW - 2, 6, 1, null); carve(1, 14, GW - 2, 14, 1, null); for (const u of halls) carve(col[u], 6, col[u === pu ? u + pw - 1 : u], 14, 1, null);
-    if (pu >= 0) { const a = col[pu], b = col[pu + pw - 1]; PLAZA = { a, b, mid: col[pu + (pw >> 1)], x0: XS[a], x1: XS[b + 1], z0: YS[7], z1: YS[14] }; }
-    ROOMS = plan.map(({ k, b, u, w }) => { const [, name, tint] = def[k], q = [col[u], [1, 8, 16][b], col[u + w - 1], [4, 12, 19][b]], s = b === 0 ? 1 : b === 2 ? -1 : r() < .5 ? 1 : -1; const o = { id: k, name, tint, b, r: q, x0: XS[q[0]], x1: XS[q[2] + 1], z0: YS[q[1]], z1: YS[q[3] + 1], s }; carve(...q, 2, o); return o; });
-    DOORS = []; { const L = roomById('L'), c = []; for (let i = L.r[0]; i <= L.r[2]; i++) if (!thinX.has(i)) c.push(i); const e = c[1 + pick(c.length - 2)]; SHUTTER = [e, 15]; EXIT = [e, 20]; }
+    for (const [a, b] of HJ) carve(1, a, GW - 2, b, 1, null); for (const [b, u, w] of halls) carve(col[u], HJ[b - 1][1], col[u + w - 1], HJ[b][0], 1, null);
+    if (pu >= 0) { const a = col[pu], b = col[pu + pw - 1]; PLAZA = { a, b, mid: col[pu + (pw >> 1)], x0: XS[a], x1: XS[b + 1], z0: YS[HJ[0][1] + 1], z1: YS[HJ[1][0]] }; }
+    ROOMS = plan.map(({ k, b, u, w }) => { const [, name, tint] = def[k], q = [col[u], BJ[b][0], col[u + w - 1], BJ[b][1]], s = b === 0 ? 1 : b === nb - 1 ? -1 : r() < .5 ? 1 : -1; const o = { id: k, name, tint, b, inner: b > 0 && b < nb - 1, r: q, x0: XS[q[0]], x1: XS[q[2] + 1], z0: YS[q[1]], z1: YS[q[3] + 1], s }; carve(...q, 2, o); return o; });
+    DOORS = []; { const L = roomById('L'), c = []; for (let i = L.r[0]; i <= L.r[2]; i++) if (!thinX.has(i)) c.push(i); const e = c[1 + pick(c.length - 2)]; SHUTTER = [e, GH - 6]; EXIT = [e, GH - 1]; }
     bigCells = []; for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) if (at(i, j) && !thinX.has(i) && !thinY.has(j)) bigCells.push([i, j]);
     boxes.length = 0; leaves.length = 0; nav = null; clear_ = null; keep = []; used = []; ceil = []; return;
   }
@@ -274,23 +282,23 @@ function placeDoors(seed) {
   // ช่องเปิดกว้าง: ทุบผนังบางช่วงให้ห้องทะลุถึงทางเดินหรือทะลุถึงกัน ผังจะไม่เป็นเขาวงกตทุกเกม
   const gap = (R, fix, run, v) => { const a = run[0], b = run[run.length - 1]; for (let q = a; q <= b; q++) { const [i, j] = v ? [fix, q] : [q, fix]; grid[j * GW + i] = 2; roomAt[j * GW + i] = R; } keep.push(v ? [XS[fix] - 1, YS[a], XS[fix + 1] + 1, YS[b + 1]] : [XS[a], YS[fix] - 1, XS[b + 1], YS[fix + 1] + 1]); };
   const runOf = (c, ok, n) => { const L = []; for (let k = 0; k + n <= c.length; k++) if (c.slice(k, k + n).every(ok)) L.push(c.slice(k, k + n)); return L.length ? L[r() * L.length | 0] : null; };
-  const airy = R => WILD && !INDOOR.has(R.id), many = (...q) => q.every(airy) ? 3 + (r() * 3 | 0) : 2 + (r() * 2 | 0), [pF, pW, pP] = [[.05, .08, 0], [.6, .7, .5], [.22, .25, .85]][LAYOUT], freeAt = (x0, z0, x1, z1) => freeR([x0 + .02, z0, x1 - .02, z1]), joined = new Set();
+  const airy = R => WILD && !INDOOR.has(R.id), many = (...q) => q.every(airy) ? 3 + (r() * 3 | 0) : 2 + (r() * 2 | 0), [pF, pW, pP] = [[.05, .08, 0], [.6, .7, .5], [.22, .25, .85], [.35, .3, 0], [.12, .3, 0], [.4, .45, 0], [.25, .3, .9], [.4, .2, 0]][LAYOUT], rows = R => cells(R.r[1], R.r[3], thinY), midJ = R => (R.r[1] + R.r[3]) >> 1, freeAt = (x0, z0, x1, z1) => freeR([x0 + .02, z0, x1 - .02, z1]), joined = new Set();
   for (const R of ROOMS) {
     if (R.id === 'L') continue; const front = R.s > 0 ? R.r[3] + 1 : R.r[1] - 1, fz = R.s > 0 ? YS[front] : YS[front + 1], cs = cells(R.r[0], R.r[2], thinX);
     if (r() < pF) { const o = i => freeAt(XS[i], R.s > 0 ? fz - .9 : fz, XS[i + 1], R.s > 0 ? fz : fz + .9), q = runOf(cs, o, many(R)) || runOf(cs, o, 2); if (q) { gap(R, front, q, 0); R.op = 1; } }
-    if (R.b === 1) for (const [i, s] of [[R.r[0] - 1, 1], [R.r[2] + 1, -1]]) { if (at(i - s, 10) !== 1 || r() > (PLAZA && i - s >= PLAZA.a && i - s <= PLAZA.b ? pP : pF * .5)) continue; const o = j => { const x = s > 0 ? XS[i + 1] : XS[i]; return freeR([Math.min(x, x + s * .9), YS[j] + .02, Math.max(x, x + s * .9), YS[j + 1] - .02]); }, q = runOf([8, 9, 10, 11, 12], o, many(R)) || runOf([8, 9, 10, 11, 12], o, 2); if (q) { gap(R, i, q, 1); R['o' + s] = 1; } }
+    if (R.inner) for (const [i, s] of [[R.r[0] - 1, 1], [R.r[2] + 1, -1]]) { if (at(i - s, midJ(R)) !== 1 || r() > (PLAZA && i - s >= PLAZA.a && i - s <= PLAZA.b ? pP : pF * .5)) continue; const o = j => { const x = s > 0 ? XS[i + 1] : XS[i]; return freeR([Math.min(x, x + s * .9), YS[j] + .02, Math.max(x, x + s * .9), YS[j + 1] - .02]); }, q = runOf(rows(R), o, many(R)) || runOf(rows(R), o, 2); if (q) { gap(R, i, q, 1); R['o' + s] = 1; } }
     const i = R.r[2] + 1, Q = roomAt[R.r[1] * GW + i + 1]; if (!Q || Q === R || Q.id === 'L' || r() > pW) continue; const o = j => freeR([XS[i] - .9, YS[j] + .02, XS[i], YS[j + 1] - .02]) && freeR([XS[i + 1], YS[j] + .02, XS[i + 1] + .9, YS[j + 1] - .02]), js = cells(R.r[1], R.r[3], thinY), q = runOf(js, o, Math.min(js.length, many(R, Q))) || runOf(js, o, 2); if (q) { gap(R, i, q, 1); joined.add(R.id); }
   }
   for (const R of ROOMS) {
     if (R.id === 'L') continue; const front = R.s > 0 ? R.r[3] + 1 : R.r[1] - 1, si = R.s > 0 ? -1 : 1, c = shuffle(cells(R.r[0], R.r[2], thinX).filter(i => shut(i, front) && inV(i, front, si)), r); if (R.op) c.length = 0; else if (!c.length) { ok = false; continue; }
     if (c.length) addDoor(c[0], front, R.id, 0); const far = c.filter(i => Math.abs(i - c[0]) > 2); if (far.length && r() < .45) addDoor(far[0], front, R.id, 0);
-    if (R.b === 1) { // ห้องกลางเปิดออกได้หลายด้าน
+    if (R.inner) { // ห้องกลางเปิดออกได้หลายด้าน
       const back = R.s > 0 ? R.r[1] - 1 : R.r[3] + 1, q = shuffle(cells(R.r[0], R.r[2], thinX).filter(i => shut(i, back) && inV(i, back, -si)), r); if (q.length && r() < .6) addDoor(q[0], back, R.id, 0);
-      for (const [i, s] of [[R.r[0] - 1, 1], [R.r[2] + 1, -1]]) if (!R['o' + s] && at(i - s, 10) === 1 && r() < .45) { const y = shuffle([8, 9, 10, 11, 12].filter(j => inH(i, j, s)), r); if (y.length) addDoor(i, y[0], R.id, 1); }
+      for (const [i, s] of [[R.r[0] - 1, 1], [R.r[2] + 1, -1]]) if (!R['o' + s] && at(i - s, midJ(R)) === 1 && r() < .45) { const y = shuffle(rows(R).filter(j => inH(i, j, s)), r); if (y.length) addDoor(i, y[0], R.id, 1); }
     }
   }
   for (const R of ROOMS) { const i = R.r[2] + 1, Q = roomAt[R.r[1] * GW + i + 1]; if (!Q || Q === R || R.id === 'L' || Q.id === 'L' || joined.has(R.id) || r() > .5) continue; const y = shuffle(cells(R.r[1], R.r[3], thinY).filter(j => inH(i, j, 1) && inH(i, j, -1)), r); if (y.length) addDoor(i, y[0], 0, 1); }
-  for (const j of [6, 14]) { // ประตูกั้นกลางทางเดิน
+  for (const [j, je] of HJ) { if (je > j) continue; // ประตูกั้นกลางทางเดิน
     const c = shuffle([...thinX].filter(i => i > 6 && i < GW - 7 && [i - 1, i + 1].every(q => !thinX.has(q) && !at(q, j - 1) && !at(q, j + 1))), r); if (c.length && r() < .7) addDoor(c[0], j, 0, 1);
   }
   LEAVES = DOORS.filter(d => d[2] !== 'L'); doorOpen = new Uint8Array(LEAVES.length).fill(1); LEAVES.forEach((d, k) => { leafAt[d[1] * GW + d[0]] = k; });
@@ -307,16 +315,19 @@ function takeWall(cells, w, dep, r, { offs, hold = true, near } = {}) { let L = 
 function placeThings(seed) {
   const r = rng(seed ^ 0x2c9d), rc = R => bigCells.filter(([i, j]) => roomAt[j * GW + i] === R), hall = bigCells.filter(([i, j]) => at(i, j) === 1); let ok = true; const must = p => { if (!p) ok = false; return p || wallPos(1, 6, 'W'); };
   if (WILD) { const F = roomById('F'); FUSEBOX = { x: (F.x0 + F.x1) / 2, z: (F.z0 + F.z1) / 2, r: 0, nx: 0, nz: F.s }; } else FUSEBOX = must(takeWall(rc(roomById('F')), 1.1, 1.2, r)); LEVERS = ['J', 'S'].map(k => must(takeWall(rc(roomById(k)), .8, 1.1, r)));
-  { const e = EXIT[0], L = roomById('L'), c = rc(L).filter(([i, j]) => j === 19 && Math.abs(i - e) <= 2 && i !== e); KEYPAD = must(shuffle(c.map(([i]) => wallPos(i, 19, 'S')), r).find(p => wallFree(p, 1.5, 1))); const q = wallFree(KEYPAD, 1.5, 1); if (q) { keep.push(q); used.push(q); } }
+  { const e = EXIT[0], L = roomById('L'), c = rc(L).filter(([i, j]) => j === GH - 2 && Math.abs(i - e) <= 2 && i !== e); KEYPAD = must(shuffle(c.map(([i]) => wallPos(i, GH - 2, 'S')), r).find(p => wallFree(p, 1.5, 1))); const q = wallFree(KEYPAD, 1.5, 1); if (q) { keep.push(q); used.push(q); } }
   for (const R of ROOMS) { R.dg = null; if (!'AFL'.includes(R.id)) R.dg = must(takeWall(rc(R), 1.3, 1.5, r) || takeWall(rc(R), 1.25, .8, r)); }
   for (const R of ROOMS) { R.it = null; if (R.id === 'L') continue; const p = must(takeWall(rc(R), .95, .75, r)); R.it = [p.x + p.nx * .42, p.z + p.nz * .42]; const [x, z] = R.it; boxes.push([x - .31, z - .225, x + .31, z + .225]); }
   ITEM_SPOTS = ROOMS.filter(o => o.it && o.id !== 'A').map(o => ({ x: o.it[0], y: .91, z: o.it[1], room: o.id }));
   NOTE_SPOTS = NOTE_ROOMS.map(k => must(takeWall(rc(roomById(k)), .6, .9, r)));
   HALL_PROPS = []; for (const [k, w, dep] of WILD ? [['mound', 1.9, .85], ['mound', 1.9, .85], ['stele', .7, .5], ['stele', .7, .5], ['stele', .7, .5], ['house', .7, .7], ['house', .7, .7], ['bier', 2, .8]] : [['bed', 2.15, 1], ['bed', 2.15, 1], ['wheel', .8, .75], ['wheel', .8, .75], ['wheel', .8, .75], ['chair', .7, .7], ['fallen', 1.1, 1]]) { const p = takeWall(hall, w, dep + .1, r, { hold: false }); if (p) { const X = p.x + p.nx * dep / 2, Z = p.z + p.nz * dep / 2, a = p.nx ? dep / 2 : w / 2, b = p.nx ? w / 2 : dep / 2; HALL_PROPS.push({ k, x: X, z: Z, p, a: r() }); boxes.push([X - a, Z - b, X + a, Z + b]); keep.push(p.nx ? [Math.min(p.x, p.x + p.nx * 2.4), Z - b, Math.max(p.x, p.x + p.nx * 2.4), Z + b] : [X - a, Math.min(p.z, p.z + p.nz * 2.4), X + a, Math.max(p.z, p.z + p.nz * 2.4)]); } }
+  { const put0 = (lx, lz) => (k, x, z, a, b, y) => { const q = [x - a, z - b, x + a, z + b]; if (Math.hypot(x - lx, z - lz) < 1 || !freeR([q[0] - .45, q[1] - .45, q[2] + .45, q[3] + .45], false)) return; HALL_PROPS.push({ k, x, z, p: { r: y, nx: 0, nz: 1 }, a: r() }); boxes.push(q); };
   if (PLAZA) { // กลางลาน: ของตั้งห่างๆ ให้หลบสายตาได้ แต่ยังมองเห็นข้ามลาน
-    const Z = PLAZA, mx = (Z.x0 + Z.x1) / 2, mz = (Z.z0 + Z.z1) / 2, lx = cx(Z.mid), lz = cz(10), put = (k, x, z, a, b, y) => { const q = [x - a, z - b, x + a, z + b]; if (Math.hypot(x - lx, z - lz) < 1 || !freeR([q[0] - .45, q[1] - .45, q[2] + .45, q[3] + .45], false)) return; HALL_PROPS.push({ k, x, z, p: { r: y, nx: 0, nz: 1 }, a: r() }); boxes.push(q); };
+    const Z = PLAZA, mx = (Z.x0 + Z.x1) / 2, mz = (Z.z0 + Z.z1) / 2, lx = cx(Z.mid), lz = cz((HJ[0][1] + HJ[1][0]) >> 1), put = put0(lx, lz);
     if (WILD) { put('banyan', mx + (r() < .5 ? -1.6 : 1.6), mz + (r() - .5) * 2, .62, .62, 0); for (const [u, v] of [[-3, -4.4], [0, -4.6], [3, -4.3], [-3.1, 4.4], [.2, 4.6], [3, 4.3]]) put(r() < .6 ? 'mound' : 'stele', mx + u, mz + v, .5, .95, Math.PI / 2 * (r() < .5 ? 1 : 1)); }
     else { for (const u of [-1, 1]) for (const v of [-1, 1]) put('pillar', mx + u * (Z.x1 - Z.x0) * .3, mz + v * 3.6, .26, .26, 0); for (const v of [-1.75, 1.75]) for (let k = -2; k < 3; k++) if (r() < .85) put(r() < .12 ? 'fallen' : 'chair', mx + k * 1.02, mz + v, .3, .32, v > 0 ? 0 : Math.PI); }
+  }
+  for (const [a, b] of HJ) if (b > a) { const z = (YS[a] + YS[b + 1]) / 2; for (let x = 4 + r() * 3; x < XS[GW] - 4; x += 5.5 + r() * 3.5) { const dz = (r() - .5) * (b - a) * .8, k = WILD ? (r() < .25 && b - a > 1 ? 'banyan' : r() < .6 ? 'mound' : 'stele') : r() < .6 ? 'pillar' : r() < .5 ? 'chair' : 'fallen', big = k === 'banyan' ? .62 : k === 'pillar' ? .26 : .34; put0(-9, -9)(k, x, z + (k === 'pillar' || k === 'banyan' ? 0 : dz), big, k === 'mound' ? .95 : big, k === 'mound' ? Math.PI / 2 : r() * 3); } } // โถงกว้างมีของให้บังตัว
   }
   LOCKERS = []; const lock = c => { const p = takeWall(c, .98, 1.15, r, { hold: false }); if (!p) return; const x = p.x + p.nx * .31, z = p.z + p.nz * .31; boxes.push(p.nx ? [x - .3, z - .41, x + .3, z + .41] : [x - .41, z - .3, x + .41, z + .3]); keep.push(p.nx ? [Math.min(p.x, p.x + p.nx * 2), z - .5, Math.max(p.x, p.x + p.nx * 2), z + .5] : [x - .5, Math.min(p.z, p.z + p.nz * 2), x + .5, Math.max(p.z, p.z + p.nz * 2)]); LOCKERS.push(p); };
   for (const R of ROOMS) lock(rc(R)); const hs = shuffle(hall, r); for (let k = 0; k < 14; k++) lock(hs.slice(k * hs.length / 14 | 0, (k + 1) * hs.length / 14 | 0));
@@ -334,7 +345,7 @@ function placeThings(seed) {
   buildNav(); { const s = new Int32Array(NX * NZ); let h = 0, t = 0; for (let k = 0; k < NX * NZ && !t; k++) if (nav[k] && at(...cellOf((k % NX + .5) * NR, ((k / NX | 0) + .5) * NR)) === 1) { s[t++] = k; nav[k] = 2; } while (h < t) { const k = s[h++]; for (const m of [k - 1, k + 1, k - NX, k + NX]) if (nav[m] === 1) { nav[m] = 2; s[t++] = m; } } }
   const walk = (x, z, d = 0) => { for (let a = -d; a <= d; a += NR) for (let b = -d; b <= d; b += NR) if (nav[navAt(x + a, z + b)] === 2) return true; return false; };
   for (const q of [FUSEBOX, ...(WILD ? [{ ...FUSEBOX, nz: -FUSEBOX.nz }] : []), KEYPAD, ...LEVERS, ...NOTE_SPOTS, ...LOCKERS, ...ROOMS.map(o => o.dg).filter(Boolean)]) if (!walk(q.x + q.nx * .85, q.z + q.nz * .85, .3)) ok = false;
-  { const A = roomById('A'), L = []; for (let x = A.x0 + .7; x < A.x1 - .6; x += .9) for (let z = A.z0 + .7; z < A.z1 - .6; z += .9) if (walk(x, z) && !boxes.some(b => hitR([x - .34, z - .34, x + .34, z + .34], b))) L.push([x, z]); SPAWNS = apart(shuffle(L, r), .8, 6); if (SPAWNS.length < 6) ok = false; }
+  { const A = roomById('A'), L = []; for (let x = A.x0 + .7; x < A.x1 - .6; x += .9) for (let z = A.z0 + .7; z < A.z1 - .6; z += .9) if (walk(x, z) && !boxes.some(b => hitR([x - .34, z - .34, x + .34, z + .34], b)) && (q => Math.hypot(q[0] - x, q[1] - z) < .02)(collide(x, z, .28))) L.push([x, z]); SPAWNS = apart(shuffle(L, r), .8, 6); if (SPAWNS.length < 6) ok = false; }
   // ที่ซ่อนฟิวส์: ใต้เตียง หลังของบนชั้น ใต้โต๊ะ ซอกข้างตู้ ทุกจุดต้องเอื้อมถึงจากพื้นที่เดินได้
   const reach = (x, z) => { for (let a = -1.2; a <= 1.2; a += NR) for (let c = -1.2; c <= 1.2; c += NR) if (a * a + c * c < 1.45 && nav[navAt(x + a, z + c)] === 2 && wallLine(x, z, x + a, z + c)) return true; return false; }, roomOf = (x, z) => { const [i, j] = cellOf(x, z); return roomAt[j * GW + i]; };
   for (const n of NOOKS) { const R = roomOf(n.x, n.z); if (R && !'AFL'.includes(R.id) && reach(n.x, n.z)) ITEM_SPOTS.push({ x: n.x, y: n.y, z: n.z, room: R.id, hid: n.k }); }
@@ -343,7 +354,7 @@ function placeThings(seed) {
     for (const [x, z] of apart(shuffle(o.filter(([x, z]) => roomOf(x, z) === R && !boxes.some(b => hitR([x - .115, z - .115, x + .115, z + .115], b)) && !leaves.some(D => hitR([x - .12, z - .12, x + .12, z + .12], D.box)) && reach(x, z)), r), 1.2, 3)) ITEM_SPOTS.push({ x, y: .056, z, room: R.id, hid: 'corner' }); }
   BATTERY_SPOTS = apart(spots([...bigCells, ...bigCells], .3).filter(p => walk(...p, .3)), 5, 21); if (BATTERY_SPOTS.length < 13) ok = false;
   BLOOD_SPOTS = apart(shuffle(bigCells, r).map(([i, j]) => [cx(i), cz(j)]), 6, 11).map(([x, z]) => [x, z, 1 + r() * 1.1]);
-  LAMP_SPOTS = []; for (const j of [6, 14]) { let last = -9; for (let i = 1; i < GW; i++) if (!thinX.has(i) && at(i, j) && cx(i) - last > 9.5) { last = cx(i); LAMP_SPOTS.push([cx(i), cz(j), 'h']); } } for (let i = 1; i < GW; i++) if (at(i, 10) === 1 && (!PLAZA || i < PLAZA.a || i > PLAZA.b || i === PLAZA.mid)) LAMP_SPOTS.push([cx(i), cz(10), 'v']); for (const R of ROOMS) { const c = rc(R).map(([i, j]) => [cx(i), cz(j)]).filter(([x, z]) => !ceil.some(b => hitR([x - .7, z - .2, x + .7, z + .2], b))).sort((a, b) => Math.hypot(a[0] - (R.x0 + R.x1) / 2, a[1] - (R.z0 + R.z1) / 2) - Math.hypot(b[0] - (R.x0 + R.x1) / 2, b[1] - (R.z0 + R.z1) / 2))[0]; if (c) LAMP_SPOTS.push([...c, R.id]); }
+  LAMP_SPOTS = []; for (const [ja, jb] of HJ) { const j = (ja + jb) >> 1; let last = -9; for (let i = 1; i < GW; i++) if (!thinX.has(i) && at(i, j) && cx(i) - last > 9.5) { last = cx(i); LAMP_SPOTS.push([cx(i), cz(j), 'h']); } } for (let k = 1; k < BJ.length - 1; k++) for (let i = 1, j = (BJ[k][0] + BJ[k][1]) >> 1; i < GW; i++) if (at(i, j) === 1 && (!PLAZA || i < PLAZA.a || i > PLAZA.b || i === PLAZA.mid)) LAMP_SPOTS.push([cx(i), cz(j), 'v']); for (const R of ROOMS) { const c = rc(R).map(([i, j]) => [cx(i), cz(j)]).filter(([x, z]) => !ceil.some(b => hitR([x - .7, z - .2, x + .7, z + .2], b))).sort((a, b) => Math.hypot(a[0] - (R.x0 + R.x1) / 2, a[1] - (R.z0 + R.z1) / 2) - Math.hypot(b[0] - (R.x0 + R.x1) / 2, b[1] - (R.z0 + R.z1) / 2))[0]; if (c) LAMP_SPOTS.push([...c, R.id]); }
   return ok;
 }
 
@@ -379,9 +390,9 @@ function los(x0, z0, x1, z1) {
   return true;
 }
 // ทางเดินของผี: ตารางละเอียด 30 ซม. อ้อมเฟอร์นิเจอร์ ไม่เดินทะลุเตียงหรือโต๊ะ ประตูปิดนับว่าผ่านได้ (ผีเปิดเอง)
-const NR = .3; let NX = 0; const NZ = Math.ceil(YS[GH] / NR); let nav = null, navG, navP, navS, navQ = 0;
+const NR = .3; let NX = 0; let NZ = 0; let nav = null, navG, navP, navS, navQ = 0;
 function buildNav() {
-  NX = Math.ceil(XS[GW] / NR);  nav = new Uint8Array(NX * NZ); navG = new Float32Array(NX * NZ); navP = new Int32Array(NX * NZ); navS = new Int32Array(NX * NZ); const rad = .24;
+  NX = Math.ceil(XS[GW] / NR); NZ = Math.ceil(YS[GH] / NR);  nav = new Uint8Array(NX * NZ); navG = new Float32Array(NX * NZ); navP = new Int32Array(NX * NZ); navS = new Int32Array(NX * NZ); const rad = .24;
   for (let b = 0; b < NZ; b++) for (let a = 0; a < NX; a++) {
     const x = (a + .5) * NR, z = (b + .5) * NR, [i, j] = cellOf(x, z), hit = q => { const dx = x - Math.max(q[0], Math.min(x, q[2])), dz = z - Math.max(q[1], Math.min(z, q[3])); return dx * dx + dz * dz < rad * rad; }; let ok = !!at(i, j) || isExit(i, j);
     for (let v = j - 1; ok && v <= j + 1; v++) for (let u = i - 1; u <= i + 1; u++) if (u >= 0 && v >= 0 && u < GW && v < GH && !at(u, v) && hit([XS[u], YS[v], XS[u + 1], YS[v + 1]])) { ok = false; break; }
@@ -513,7 +524,7 @@ function bloodText(text) { return memo('t' + text, () => bloodText_(text)); }
 function bloodText_(text) { return canvasTex(768, 300, (g, W, H) => { g.fillStyle = '#6d0f0b'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '700 104px Mali, Sarabun, sans-serif'; const ls = text.split('|'); ls.forEach((s, k) => { const y = H / 2 + (k - (ls.length - 1) / 2) * 122; g.fillText(s, W / 2, y, W - 20); for (let q = 0; q < 12; q++) { const x = W * .16 + AR() * W * .68; g.globalAlpha = .75; g.fillRect(x, y + 10, 2 + AR() * 4, 20 + AR() * 70); g.globalAlpha = 1; } }); }); }
 function mergeGeos(gs) { const P = [], N = []; for (const g of gs) { const q = g.toNonIndexed(); P.push(...q.attributes.position.array); N.push(...q.attributes.normal.array); } const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); return o; }
 function buildWorld(scene, seed) { // ลองซ้ำด้วย seed ถัดไปถ้าผังจัดของไม่ลง ทุกเครื่องลองลำดับเดียวกัน
-  for (let k = 0; k < 8; k++) { const w = buildTry(scene, (seed + k * 7919) >>> 0, k === 7); if (w) { w.tries = k; return w; } scene.traverse(o => { if (o.isMesh) o.geometry.dispose(); }); scene.clear(); }
+  LAYOUT = kindOf(seed); for (let k = 0; k < 8; k++) { const w = buildTry(scene, (seed + k * 7919) >>> 0, k === 7); if (w) { w.tries = k; return w; } scene.traverse(o => { if (o.isMesh) o.geometry.dispose(); }); scene.clear(); }
 }
 function buildTry(scene, seed, last) {
   AR = rng(seed ^ 77); genSkeleton(seed); const chunks = [], bag = () => new Bag(), raw = m => { m.geometry.computeBoundingSphere(); m.matrixAutoUpdate = false; chunks.push(m); scene.add(m); }, done = b => b.p.length && raw(b.mesh(propMat)); done.raw = raw;
@@ -583,11 +594,11 @@ function hospShell(scene, seed, chunks, bag, done) {
   b = bag(); b.at(KEYPAD.x, 0, KEYPAD.z, KEYPAD.r, b => { b.box('#3b403c', .34, .5, .08, .4, 1.35, .04); b.box('#0c1a12', .26, .1, .02, .4, 1.52, .085); for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) b.box('#a9ab9c', .06, .055, .02, .32 + c * .08, 1.41 - r * .075, .085); }); done(b);
   // ประตูม้วนและประตูทางออก
   const EX = cx(EXIT[0]), st = memo('shut', () => canvasTex(256, 256, (g, w, h) => { for (let i = 0; i < 16; i++) { const gr = g.createLinearGradient(0, i * 16, 0, i * 16 + 16); gr.addColorStop(0, '#8b8e84'); gr.addColorStop(.7, '#4e524b'); gr.addColorStop(1, '#1d1f1c'); g.fillStyle = gr; g.fillRect(0, i * 16, w, 16); } blotch(g, w, h, 20, 'rgba(96,52,20,.5)', 10, 60); }));
-  const shutter = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.15, .08), new THREE.MeshStandardMaterial({ map: st, roughness: .5, metalness: .4 })); shutter.position.set(EX, 1.07, cz(15)); shutter.castShadow = true; scene.add(shutter);
-  const exit = new THREE.Group(); b = bag(); for (const s of [-1, 1]) b.at(s * .34, 0, 0, 0, b => { b.box('#5e2b20', .66, 2.12, .08, 0, 1.06, 0); b.box(STEEL, .5, .05, .06, 0, 1.05, -.08); b.box('#0c0f10', .34, .5, .09, 0, 1.6, 0); }); const em = b.mesh(propMat); exit.add(em); exit.position.set(EX, 0, cz(20)); scene.add(exit);
-  const outside = new THREE.Mesh(new THREE.PlaneGeometry(8, 5), new THREE.MeshBasicMaterial({ map: memo('out', () => canvasTex(256, 160, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#a9c4d6'); gr.addColorStop(1, '#5a7486'); g.fillStyle = gr; g.fillRect(0, 0, w, h); g.fillStyle = '#eef4f2'; g.beginPath(); g.arc(128, 60, 12, 0, 7); g.fill(); g.strokeStyle = '#16222a'; for (let i = 0; i < 24; i++) { g.lineWidth = 2 + AR() * 5; const x = AR() * w; g.beginPath(); g.moveTo(x, h); g.lineTo(x + AR() * 14 - 7, 30 + AR() * 40); g.stroke(); } })), fog: false })); outside.rotation.y = Math.PI; outside.position.set(EX, 1.5, YS[21] + 1.5); outside.visible = false; scene.add(outside);
+  const shutter = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.15, .08), new THREE.MeshStandardMaterial({ map: st, roughness: .5, metalness: .4 })); shutter.position.set(EX, 1.07, cz(SHUTTER[1])); shutter.castShadow = true; scene.add(shutter);
+  const exit = new THREE.Group(); b = bag(); for (const s of [-1, 1]) b.at(s * .34, 0, 0, 0, b => { b.box('#5e2b20', .66, 2.12, .08, 0, 1.06, 0); b.box(STEEL, .5, .05, .06, 0, 1.05, -.08); b.box('#0c0f10', .34, .5, .09, 0, 1.6, 0); }); const em = b.mesh(propMat); exit.add(em); exit.position.set(EX, 0, cz(EXIT[1])); scene.add(exit);
+  const outside = new THREE.Mesh(new THREE.PlaneGeometry(8, 5), new THREE.MeshBasicMaterial({ map: memo('out', () => canvasTex(256, 160, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#a9c4d6'); gr.addColorStop(1, '#5a7486'); g.fillStyle = gr; g.fillRect(0, 0, w, h); g.fillStyle = '#eef4f2'; g.beginPath(); g.arc(128, 60, 12, 0, 7); g.fill(); g.strokeStyle = '#16222a'; for (let i = 0; i < 24; i++) { g.lineWidth = 2 + AR() * 5; const x = AR() * w; g.beginPath(); g.moveTo(x, h); g.lineTo(x + AR() * 14 - 7, 30 + AR() * 40); g.stroke(); } })), fog: false })); outside.rotation.y = Math.PI; outside.position.set(EX, 1.5, YS[GH] + 1.5); outside.visible = false; scene.add(outside);
   const ex = memo('ex', () => canvasTex(256, 96, (g, w, h) => { g.fillStyle = '#5c0d0a'; g.fillRect(0, 0, w, h); g.fillStyle = '#ffd9c9'; g.font = '700 50px Sarabun, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('ทางออก', w / 2, h / 2 + 4); }));
-  const eb = bag(); for (const z of [YS[15] - .03, YS[20] - .04]) eb.box('#2a2e2b', .78, .33, .07, EX, 2.5, z); done(eb); const exMat = new THREE.MeshBasicMaterial({ map: ex, color: 0xaa8888 }); for (const [x, z, r] of [[EX, YS[15] - .068, Math.PI], [EX, YS[20] - .078, Math.PI]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(.72, .27), exMat); m.position.set(x, 2.5, z); m.rotation.y = r; scene.add(m); }
+  const eb = bag(); for (const z of [YS[SHUTTER[1]] - .03, YS[EXIT[1]] - .04]) eb.box('#2a2e2b', .78, .33, .07, EX, 2.5, z); done(eb); const exMat = new THREE.MeshBasicMaterial({ map: ex, color: 0xaa8888 }); for (const [x, z, r] of [[EX, YS[SHUTTER[1]] - .068, Math.PI], [EX, YS[EXIT[1]] - .078, Math.PI]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(.72, .27), exMat); m.position.set(x, 2.5, z); m.rotation.y = r; scene.add(m); }
   // หลอดไฟเพดาน
   const lamps = [], lr = rng(seed ^ 5); let hl = 0;
   for (const [lx, lz, kind] of LAMP_SPOTS) {
@@ -932,7 +943,7 @@ function furnishRooms(done) {
 function furnishHalls(done) { // ของที่ถูกทิ้งตามทางเดิน รถเข็นของ และท่อเพดาน กล่องชนจองไว้แล้วใน placeThings
   RT = { x: 0, z: 0, s: 1, on: false }; let b; for (const r of ROOMS) if (r.it) { b = new Bag(); trolley(b, ...r.it); done(b); }
   for (const o of HALL_PROPS) { b = new Bag(); const y = o.p.r; if (o.k === 'bed') bed(b, o.x, o.z, y + Math.PI / 2, o.a < .6); else if (o.k === 'wheel') wheelchair(b, o.x, o.z, y + (o.a - .5) * 1.2); else if (o.k === 'pillar') b.is('paint').box('#8d9486', .46, WALL_H, .46, o.x, WALL_H / 2, o.z).box('#4f5f54', .5, 1.1, .5, o.x, .55, o.z).box('#3a463f', .54, .1, .54, o.x, .05, o.z).is(null); else chair(b, o.x, o.z, y + (o.a - .5) * .8, o.k === 'fallen'); done(b); }
-  const x0 = XS[1], x1 = XS[GW - 1]; for (const z of [cz(6) - .95, cz(14) - .95]) for (let q = 0; q < 6; q++) { b = new Bag(); const a = x0 + (x1 - x0) * q / 6, e = x0 + (x1 - x0) * (q + 1) / 6, M = (a + e) / 2; b.cyl(RUST, .06, .06, e - a, M, 2.62, z, 0, 0, Math.PI / 2).is('paint').cyl('#5b6660', .035, .035, e - a, M, 2.51, z + .1, 0, 0, Math.PI / 2).is(null); for (let k = 0; k < 4; k++) { const x = a + (e - a) * (k + .5) / 4; b.is('steel').box(STEEL, .03, .012, .26, x, 2.47, z + .04).rod(STEEL, .006, [x, 2.47, z - .08], [x, 2.8, z - .08], 6).rod(STEEL, .006, [x, 2.47, z + .16], [x, 2.8, z + .16], 6).box(STEEL, .035, .012, .24, x, 2.554, z + .04); if (k === 1) b.is('rust').cyl('#4e3622', .078, .078, .07, x + .5, 2.62, z, 0, 0, Math.PI / 2); b.is(null); } done(b); }
+  const x0 = XS[1], x1 = XS[GW - 1]; for (const z of HJ.map(h => YS[h[0]] + .25)) for (let q = 0; q < 6; q++) { b = new Bag(); const a = x0 + (x1 - x0) * q / 6, e = x0 + (x1 - x0) * (q + 1) / 6, M = (a + e) / 2; b.cyl(RUST, .06, .06, e - a, M, 2.62, z, 0, 0, Math.PI / 2).is('paint').cyl('#5b6660', .035, .035, e - a, M, 2.51, z + .1, 0, 0, Math.PI / 2).is(null); for (let k = 0; k < 4; k++) { const x = a + (e - a) * (k + .5) / 4; b.is('steel').box(STEEL, .03, .012, .26, x, 2.47, z + .04).rod(STEEL, .006, [x, 2.47, z - .08], [x, 2.8, z - .08], 6).rod(STEEL, .006, [x, 2.47, z + .16], [x, 2.8, z + .16], 6).box(STEEL, .035, .012, .24, x, 2.554, z + .04); if (k === 1) b.is('rust').cyl('#4e3622', .078, .078, .07, x + .5, 2.62, z, 0, 0, Math.PI / 2); b.is(null); } done(b); }
   b = new Bag(); for (let i = 0; i < 40; i++) { const [i2, j2] = bigCells[AR() * bigCells.length | 0]; b.is('paper').box('#96907a', .2, .003, .28, cx(i2) + AR() - .5, .002 + i * .0001, cz(j2) + AR() - .5, 0, AR() * 3); } b.is(null); done(b); RT.on = true;
 }
 function lockerProp(b, l) { const x = l.x + l.nx * .31, z = l.z + l.nz * .31; b.at(x, 0, z, l.r, b => { b.is('paint').box('#3b5249', .8, 2.05, .56, 0, 1.03, 0); for (const s of [-1, 1]) { b.box('#4f6b60', .375, 1.93, .025, s * .195, 1.04, .288); for (let k = 0; k < 6; k++) b.is('rubber').box('#060908', .22, .014, .01, s * .195, 1.78 - k * .042, .3).is('paint').box('#5c796d', .23, .006, .02, s * .195, 1.79 - k * .042, .303, .5); for (const y of [.3, 1.05, 1.75]) b.is('steel').cyl(STEEL, .009, .009, .08, s * .388, y, .3, 0, 0, 0, 8); b.is('paint'); } b.is('rubber').box('#070908', .008, 1.93, .02, 0, 1.04, .292).is('steel').box(STEEL, .035, .16, .012, .06, 1.08, .305).box(STEEL, .016, .1, .022, .06, 1.08, .318).is('paper').box('#a59a78', .13, .07, .004, -.195, 1.42, .302).is(null); }); }
@@ -1118,7 +1129,7 @@ function wildShell(scene, seed, chunks, bag, done) {
   // ต้นไม้ใหญ่ปักบนแนวป่า และแถวนอกขอบแมพ
   const lines = []; const tree = (x, z, r, h) => { const Z = zone(x, z), B = Z.bark, FS = FB; FB = { bark: B, leaf: Z.leaf }; const b = bag(); trunk(b, x, z, r, h, (R() - .5) * .08, (R() - .5) * .08); const n = 7 + R() * 5 | 0; for (let i = 0; i < n; i++) { const a = R() * 6.283, q = .3 + R() * 1.7, y = h * (.62 + R() * .42); Z.leaf.bush(x + Math.cos(a) * q, y, z + Math.sin(a) * q, 1.2 + R() * 1.1, R() < .8 ? 0 : 1, .5 + R() * .3, 4); } FB = FS; };
   const wildLine = (i, j) => { if (at(i, j)) return false; let ok = false; for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const a = roomOf(i + u, j + v); if (at(i + u, j + v)) { if (inn(a)) return false; ok = true; } } return ok; };
-  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) if (wildLine(i, j) && (thinX.has(i) !== thinY.has(j)) && !(Math.abs(i - EXIT[0]) < 2 && j > 19) && R() < .56) { const x = cx(i) + (thinY.has(j) ? (R() - .5) * 1.8 : 0), z = cz(j) + (thinX.has(i) ? (R() - .5) * 1.8 : 0); if (!blockAt(x, z, .3) && !DOORS.some(d => Math.hypot(cx(d[0]) - x, cz(d[1]) - z) < 1.5)) tree(x, z, .11 + R() * .08, 5.5 + R() * 3.5); }
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) if (wildLine(i, j) && (thinX.has(i) !== thinY.has(j)) && !(Math.abs(i - EXIT[0]) < 2 && j >= EXIT[1]) && R() < .56) { const x = cx(i) + (thinY.has(j) ? (R() - .5) * 1.8 : 0), z = cz(j) + (thinX.has(i) ? (R() - .5) * 1.8 : 0); if (!blockAt(x, z, .3) && !DOORS.some(d => Math.hypot(cx(d[0]) - x, cz(d[1]) - z) < 1.5)) tree(x, z, .11 + R() * .08, 5.5 + R() * 3.5); }
   for (const [a, b, h] of [[0, XS[GW], 1], [0, YS[GH], 0]]) for (let q = a; q < b; q += 2.1) for (const s of [0, 1]) { const o = 1 + R() * 3.5, x = h ? q + R() : s ? XS[GW] + o : -o, z = h ? (s ? YS[GH] + o : -o) : q + R(); if (h && s && Math.abs(x - cx(EXIT[0])) < 3.4) continue; tree(x, z, .16 + R() * .14, 7 + R() * 4); }
   // กอหญ้าและใบไม้กลางลาน
   for (const [i, j] of bigCells) { const rm = roomOf(i, j); if (inn(rm)) continue; for (let q = 0; q < (rm ? 3 : 1); q++) { const x = cx(i) + (R() - .5) * 2.2, z = cz(j) + (R() - .5) * 2.2; if (blockAt(x, z, .2) || boxes.some(b => x > b[0] - .1 && x < b[2] + .1 && z > b[1] - .1 && z < b[3] + .1) || rm?.id === 'F') continue; zone(x, z).leaf.tuft(x, z, .12 + R() * .22, .3 + R() * .2); } }
@@ -1132,13 +1143,13 @@ function wildShell(scene, seed, chunks, bag, done) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1.2, .3), memo('wsignM' + d[2], () => new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: .05, roughness: .8 }))); m.position.set(cx(d[0]) + nx * .179, 2.31, cz(d[1]) + ny * .179); m.rotation.y = nx ? nx * Math.PI / 2 : (ny > 0 ? 0 : Math.PI); scene.add(m); fr.is('wood').box('#3a2a1c', nx ? .046 : 1.26, .36, nx ? 1.26 : .046, cx(d[0]) + nx * .152, 2.31, cz(d[1]) + ny * .152).is(null); }
   done(fr);
   // ซุ้มประตูวัด ประตูไม้กั้นลาน และประตูทางออก
-  const EX = cx(EXIT[0]), Z = cz(20), g = bag(); for (const s of [-1, 1]) { g.box('#77736a', .55, 3.3, .55, EX + s * 1.12, 1.65, Z + .12).box('#6a675e', .72, .3, .72, EX + s * 1.12, .15, Z + .12).box('#6a675e', .66, .16, .66, EX + s * 1.12, 3.3, Z + .12); g.lathe('#77736a', [[.2, 0], [.24, .1], [.14, .3], [.1, .5], [.02, .95], [0, .97]], EX + s * 1.12, 3.38, Z + .12, 18); }
+  const EX = cx(EXIT[0]), Z = cz(EXIT[1]), g = bag(); for (const s of [-1, 1]) { g.box('#77736a', .55, 3.3, .55, EX + s * 1.12, 1.65, Z + .12).box('#6a675e', .72, .3, .72, EX + s * 1.12, .15, Z + .12).box('#6a675e', .66, .16, .66, EX + s * 1.12, 3.3, Z + .12); g.lathe('#77736a', [[.2, 0], [.24, .1], [.14, .3], [.1, .5], [.02, .95], [0, .97]], EX + s * 1.12, 3.38, Z + .12, 18); }
   g.box('#77736a', 2.9, .42, .5, EX, 2.72, Z + .12).box('#6a675e', 3.1, .1, .62, EX, 2.96, Z + .12); for (let t = 0; t < 3; t++) for (const s of [-1, 1]) g.is('wood').box('#6b3426', 1.5 - t * .36, .07, .9 - t * .16, EX + s * (.62 - t * .16), 3.36 + t * .36, Z + .12, 0, 0, -s * .62); g.is(null).box('#6a675e', .5, .9, .3, EX, 3.3, Z + .12); done(g);
   { const t = memo('wout', () => canvasTex(512, 128, (g, w, h) => { g.fillStyle = '#5b574c'; g.fillRect(0, 0, w, h); g.fillStyle = '#1d1712'; g.font = '700 54px Mali, Sarabun, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('ออกแล้วอย่าเหลียวหลัง', w / 2, h / 2 + 4, w - 40); blotch(g, w, h, 16, 'rgba(20,24,12,.45)', 14, 70); })), m = new THREE.Mesh(new THREE.PlaneGeometry(1.5, .36), memo('woutM', () => new THREE.MeshStandardMaterial({ map: t, roughness: .95, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: .05 }))); m.position.set(EX, 2.72, Z - .136); m.rotation.y = Math.PI; scene.add(m); }
   const sb = bag(); sb.is('wood'); for (let k = 0; k < 7; k++) sb.box(['#5d4a33', '#4d3c29', '#665239'][k % 3], .185, 2.1 + (k % 3) * .06, .05, -.57 + k * .19, 0, 0); for (const y of [-.7, .1, .8]) sb.box(ROT, 1.33, .12, .06, 0, y, -.05).box(ROT, 1.33, .12, .06, 0, y, .05); sb.is('cloth'); for (let k = 0; k < 4; k++) sb.rod('#b5ad96', .011, [-.66, -.5 + k * .33, -.09], [.66, -.42 + k * .33, -.09], 6); for (let k = 0; k < 3; k++) sb.box('#a8963c', .15, .24, .004, -.36 + k * .36, .42, -.1, 0, 0, (k - 1) * .07); sb.is(null);
-  const shutter = sb.mesh(propMat); shutter.position.set(EX, 1.07, cz(15)); scene.add(shutter);
-  const exit = new THREE.Group(), eb = bag(); for (const s of [-1, 1]) eb.at(s * .34, 0, 0, 0, b => { b.is('wood').box('#5e2b20', .66, 2.12, .08, 0, 1.06, 0).box('#7a4a2c', .5, .7, .02, 0, 1.55, -.045).box('#7a4a2c', .5, .7, .02, 0, .6, -.045).is('steel').add(new THREE.TorusGeometry(.06, .01, 6, 16), BRASS, -s * .24, 1.05, -.07).is(null); }); eb.is('rust'); for (let k = 0; k < 9; k++) eb.add(new THREE.TorusGeometry(.035, .009, 6, 12), '#4a3a2c', -.2 + k * .05, 1.02 - .04 * Math.sin(k / 8 * 3.14), -.09, 0, k % 2 ? 1.57 : 0, 0); eb.is(null); exit.add(eb.mesh(propMat)); exit.position.set(EX, 0, cz(20)); scene.add(exit);
-  const outside = new THREE.Mesh(new THREE.PlaneGeometry(8, 5), new THREE.MeshBasicMaterial({ map: memo('wroad', () => canvasTex(512, 320, (g, w, h) => { const q = g.createLinearGradient(0, 0, 0, h); q.addColorStop(0, '#1c2a3c'); q.addColorStop(.5, '#6a7d8c'); q.addColorStop(1, '#2a3230'); g.fillStyle = q; g.fillRect(0, 0, w, h); g.fillStyle = '#e8ecdc'; g.beginPath(); g.arc(w / 2, 90, 17, 0, 7); g.fill(); g.fillStyle = '#7a7c70'; g.beginPath(); g.moveTo(w * .45, h * .55); g.lineTo(w * .55, h * .55); g.lineTo(w * .8, h); g.lineTo(w * .2, h); g.fill(); g.strokeStyle = '#0c1210'; for (let i = 0; i < 40; i++) { const x = AR() * w; if (Math.abs(x - w / 2) < 60) continue; g.lineWidth = 3 + AR() * 9; g.beginPath(); g.moveTo(x, h); g.lineTo(x + AR() * 24 - 12, AR() * 90); g.stroke(); } })), fog: false })); outside.rotation.y = Math.PI; outside.position.set(EX, 1.5, YS[21] + 1.7); outside.visible = false; scene.add(outside);
+  const shutter = sb.mesh(propMat); shutter.position.set(EX, 1.07, cz(SHUTTER[1])); scene.add(shutter);
+  const exit = new THREE.Group(), eb = bag(); for (const s of [-1, 1]) eb.at(s * .34, 0, 0, 0, b => { b.is('wood').box('#5e2b20', .66, 2.12, .08, 0, 1.06, 0).box('#7a4a2c', .5, .7, .02, 0, 1.55, -.045).box('#7a4a2c', .5, .7, .02, 0, .6, -.045).is('steel').add(new THREE.TorusGeometry(.06, .01, 6, 16), BRASS, -s * .24, 1.05, -.07).is(null); }); eb.is('rust'); for (let k = 0; k < 9; k++) eb.add(new THREE.TorusGeometry(.035, .009, 6, 12), '#4a3a2c', -.2 + k * .05, 1.02 - .04 * Math.sin(k / 8 * 3.14), -.09, 0, k % 2 ? 1.57 : 0, 0); eb.is(null); exit.add(eb.mesh(propMat)); exit.position.set(EX, 0, cz(EXIT[1])); scene.add(exit);
+  const outside = new THREE.Mesh(new THREE.PlaneGeometry(8, 5), new THREE.MeshBasicMaterial({ map: memo('wroad', () => canvasTex(512, 320, (g, w, h) => { const q = g.createLinearGradient(0, 0, 0, h); q.addColorStop(0, '#1c2a3c'); q.addColorStop(.5, '#6a7d8c'); q.addColorStop(1, '#2a3230'); g.fillStyle = q; g.fillRect(0, 0, w, h); g.fillStyle = '#e8ecdc'; g.beginPath(); g.arc(w / 2, 90, 17, 0, 7); g.fill(); g.fillStyle = '#7a7c70'; g.beginPath(); g.moveTo(w * .45, h * .55); g.lineTo(w * .55, h * .55); g.lineTo(w * .8, h); g.lineTo(w * .2, h); g.fill(); g.strokeStyle = '#0c1210'; for (let i = 0; i < 40; i++) { const x = AR() * w; if (Math.abs(x - w / 2) < 60) continue; g.lineWidth = 3 + AR() * 9; g.beginPath(); g.moveTo(x, h); g.lineTo(x + AR() * 24 - 12, AR() * 90); g.stroke(); } })), fog: false })); outside.rotation.y = Math.PI; outside.position.set(EX, 1.5, YS[GH] + 1.7); outside.visible = false; scene.add(outside);
   // ตะเกียง: ในอาคารห้อยขื่อ กลางแจ้งแขวนเสาไม้ไผ่ริมทาง
   const lamps = [], lr = rng(seed ^ 5); let hl = 0; const glassG = () => { const g = new THREE.CylinderGeometry(.045, .06, .15, 14); return g; };
   for (const [lx, lz, kind] of LAMP_SPOTS) {
@@ -1393,7 +1404,7 @@ const Snd = {
 // โหมดเปิดนอก claude.ai: ต่อกันตรงๆ ด้วย WebRTC ใครก็สร้างห้องได้ ไม่ต้องมีบัญชี
 // คนสร้างห้องเป็นศูนย์กลางส่งต่อข้อมูล ถ้าหลุด คนที่เหลือจะรับช่วงรหัสห้องเดิม
 // เลขรุ่นอยู่ในชื่อห้อง ไฟล์คนละรุ่นสร้างแมพไม่ตรงกัน จึงต้องไม่เจอกัน
-const P2P_VER = 10, P2P_MAX = 6, P2P_OPT = () => ({ debug: 0, ...(window.WENDEUK_PEER || {}) });
+const P2P_VER = 11, P2P_MAX = 6, P2P_OPT = () => ({ debug: 0, ...(window.WENDEUK_PEER || {}) });
 const p2pErr = code => Object.assign(new Error(code), { code });
 class PeerRoom {
   constructor(name, max = P2P_MAX) { this.name = name; this.max = max; this.hubId = 'wendeuk-th' + P2P_VER + '-' + name; this.id = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => (b % 36).toString(36)).join('') + 'p'; this.me = {}; this.o = new Map(); this.conns = new Map(); this.hub = false; this.dead = false; this.up = null; addEventListener('pagehide', () => this.leave()); }
@@ -1448,7 +1459,7 @@ const P2PLobby = {
   async join(name, creating) { const r = new PeerRoom(name); try { creating ? await r.create() : await r.join(); } catch (e) { r.leave(); throw e; } return r; },
 };
 // เปิดเป็นเว็บ: ถามรุ่นล่าสุดเป็นระยะ ถ้ามีรุ่นใหม่ให้โหลดหน้าใหม่เอง แต่รอจนอยู่หน้าเมนู ไม่ตัดเกมที่กำลังเล่น
-const BUILD = 'e7c84c1fd881';
+const BUILD = '672805c2928a';
 if (/^https?:$/.test(location.protocol)) {
   let next = null, last = -1e9; { const u = new URL(location.href); if (u.searchParams.has('v')) { u.searchParams.delete('v'); history.replaceState(null, '', u); } }
   const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
@@ -1599,7 +1610,7 @@ function ghostStep(w, dt, live, solo) {
     sp = 1.85 + lvl * .13; if (G.wait > 0) { G.wait -= dt; g[2] += dt * 1.5 * (G.look ||= Math.random() < .5 ? 1 : -1); return; } G.look = 0;
     if (there) { const c = G.cur; G.cur = null; G.path = null; if (c?.lock != null) { G.m = 'inspect'; G.ins = c.lock; G.insT = G.br = 0; return; } G.wait = .7 + Math.random() * .9; return; }
     if (!G.path) { const c = G.cur = G.todo.shift(); if (!c || w.t > G.till) { // หาไม่เจอ: บางทีแกล้งเงียบไปดักรอที่ที่คนต้องกลับมา
-        const goal = !powered(w) ? [[FUSEBOX.x + FUSEBOX.nx, FUSEBOX.z + FUSEBOX.nz], ...w.fu.map((f, i) => f === 0 ? [fuseAt(i).x, fuseAt(i).z] : null).filter(Boolean)] : WILD && !w.rt ? L.digits.filter((d, i) => !w.lv[i]).map(d => [d.x + d.nx, d.z + d.nz]) : WILD && !w.sh ? [[FUSEBOX.x, FUSEBOX.z + FUSEBOX.nz * 1.2]] : !w.sh ? LEVERS.map(l => [l.x + l.nx, l.z + l.nz]) : [[cx(SHUTTER[0]), cz(14)]];
+        const goal = !powered(w) ? [[FUSEBOX.x + FUSEBOX.nx, FUSEBOX.z + FUSEBOX.nz], ...w.fu.map((f, i) => f === 0 ? [fuseAt(i).x, fuseAt(i).z] : null).filter(Boolean)] : WILD && !w.rt ? L.digits.filter((d, i) => !w.lv[i]).map(d => [d.x + d.nx, d.z + d.nz]) : WILD && !w.sh ? [[FUSEBOX.x, FUSEBOX.z + FUSEBOX.nz * 1.2]] : !w.sh ? LEVERS.map(l => [l.x + l.nx, l.z + l.nz]) : [[cx(SHUTTER[0]), cz(SHUTTER[1] - 1)]];
         const near = goal.sort((a, b) => Math.hypot(a[0] - g[0], a[1] - g[1]) - Math.hypot(b[0] - g[0], b[1] - g[1]))[0]; G.m = 'roam'; G.wait = 1;
         if (near && Math.random() < (solo ? .12 : .2) + lvl * .08) { const q = clearCells().filter(c => { const d = Math.hypot(c[0] - near[0], c[1] - near[1]); return d > 2.5 && d < 7 && live.every(p => Math.hypot(p.x - c[0], p.z - c[1]) > 6) && !(roomAt[c[3] * GW + c[2]]?.id === 'L' && !gates.shutter); }), c = q[Math.random() * q.length | 0]; if (c && go(c[0], c[1])) { G.m = 'ambush'; G.wait = 0; G.till = w.t + 40; G.amb = near; G.ambT = 9 + Math.random() * 8; } }
       } else if (!go(c.x, c.z)) G.path = null; }
@@ -1631,7 +1642,7 @@ function caught(w, p, solo) {
 <script>
 // ลูปหลัก: การควบคุม กติกา (เครื่องเจ้าห้องเป็นผู้ตัดสิน) สมองของผี และจังหวะหลอน
 const $ = id => document.getElementById(id);
-const RUN = 4.6, WALK = 2.5, DUCK = 1.25, SOLO_LEVER = 50, EXIT_WAIT = 14, HIDE_MAX = 20, REVIVE = 3.5, GHOST_CHANCE = .05, FIRE_WAIT = 45, PYRE = 6;
+const RUN = 4.6, WALK = 2.5, DUCK = 1.25, SOLO_LEVER = 50, EXIT_WAIT = 14, HIDE_MAX = 20, REVIVE = 3.5, GHOST_CHANCE = [0, 0, .04, .07, .10, .20, .50], FIRE_WAIT = 45, PYRE = 6;
 const imGhost = () => !!W && W.gp === myId && W.ph === 'play';
 const isTouch = matchMedia('(pointer:coarse)').matches && !matchMedia('(any-pointer:fine)').matches;
 let calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -1782,10 +1793,15 @@ const exitOpen = w => w.xo > 0 && w.t >= w.xo;
 // ศาลเทียนของป่าช้า: จำนวนที่จุดติดแล้ว และเวลาก่อนเทียนดับ (คิดจากระยะทางเดินจริงของผังนั้น)
 const nLit = w => w.lv.filter(Boolean).length;
 function candleTime(solo) { const o = L.digits.slice().sort((a, b) => a.v - b.v), at2 = d => [d.x + d.nx * .85, d.z + d.nz * .85]; let m = 0; for (let k = 1; k < o.length; k++) { let c = at2(o[k - 1]); for (const p of path(...c, ...at2(o[k])) || []) { m += Math.hypot(p[0] - c[0], p[1] - c[1]); c = p; } } return Math.max(45, m / 3.1 * (solo ? 1.3 : .85) + (solo ? 20 : 15)); }
+// สุ่มผังใหม่ โดยไม่เอาโครงที่เพิ่งเล่นไปห้าเกมหลังสุดของแมพนั้น
+function freshSeed(wild) {
+  const key = wild ? 'kinds1' : 'kinds0', old = (store.get(key, '').match(/\d/g) || []).slice(-5).map(Number); let s; for (let k = 0; k < 60; k++) { s = (wild ? WILD0 : 0) + 1 + Math.floor(Math.random() * 1e9); if (!old.includes(kindOf(s))) break; }
+  store.set(key, [...old, kindOf(s)].slice(-5).join('')); return s;
+}
 function newGame(w, wild) {
   const n = freshWorld(w.rev + 1), all = P.filter(p => p.ready).map(p => p.id).sort(); n.ph = 'play';
-  // เล่นตั้งแต่ 3 คน แต่ละคนมีโอกาส 5% ได้เป็นผี (มีได้คนเดียว)
-  if (all.length > 2) n.gp = shuffle(all, Math.random).find(() => Math.random() < GHOST_CHANCE) || ''; n.gs = 25; const ids = all.filter(i => i !== n.gp); n.seed = (wild ? WILD0 : 0) + 1 + Math.floor(Math.random() * 1e9); n.no = w.no + 1;
+  // โอกาสที่เกมนี้จะมีคนเป็นผี ขึ้นกับจำนวนคน 2 ถึง 6 คน มีได้คนเดียว ทุกคนมีสิทธิ์เท่ากัน
+  if (Math.random() < (GHOST_CHANCE[Math.min(6, all.length)] || 0)) n.gp = all[Math.random() * all.length | 0]; n.gs = 25; const ids = all.filter(i => i !== n.gp); n.seed = freshSeed(wild); n.no = w.no + 1;
   n.dg = ids.length > 1 ? (q => shuffle(Array.from({ length: 6 }, (_, i) => q[i % q.length]), Math.random))(shuffle(ids, Math.random)) : ['', '', '', '']; ensureWorld(n.seed); n.dr = doorsFrom(n.seed); n.fp = layout(n.seed, n.dg.length).start; if (wild) n.lv = n.dg.map(() => 0); // เล่นหลายคนรหัสหกหลัก แบ่งกันเห็นเท่าๆ กัน
    G = newBrain(ids.length > 1 ? 95 : 130); return n;
 }
@@ -1840,10 +1856,10 @@ function hostStep(dt) {
   }
   if (!WILD && powered(w) && !w.sh) {
     for (const i of [0, 1]) { const held = live.some(p => p.hl === 'L' + i && near(p, LEVERS[i].x, LEVERS[i].z)); w.lv[i] = live.length === 1 ? (held ? SOLO_LEVER : Math.max(0, w.lv[i] - dt)) : (held ? 1 : 0); }
-    if (w.lv[0] > 0 && w.lv[1] > 0) { w.sh = 1; noise(cx(EXIT[0]), cz(15)); }
+    if (w.lv[0] > 0 && w.lv[1] > 0) { w.sh = 1; noise(cx(EXIT[0]), cz(SHUTTER[1])); }
   }
   w.rv = {}; for (const id in w.dn) { const d = P.find(p => p.id === id), h = live.find(p => p.hl === 'R' + id && d && near(p, d.x, d.z, 3.2)); w.dn[id] = h ? Math.min(1, num(w.dn[id], 0, 1, .001) + dt / REVIVE) : Math.max(.001, num(w.dn[id], 0, 1, .001) - dt / 10); if (h) w.rv[id] = h.id; if (w.dn[id] >= 1) { delete w.dn[id]; G.imm[id] = w.t + 6; } }
-  if (exitOpen(w)) for (const p of live) if (p.z > YS[20] - .1 && Math.abs(p.x - cx(EXIT[0])) < 1.5) w.es[p.id] = Math.max(.1, +w.t.toFixed(1)); // เวลาที่หนีออกไปได้
+  if (exitOpen(w)) for (const p of live) if (p.z > YS[EXIT[1]] - .1 && Math.abs(p.x - cx(EXIT[0])) < 1.5) w.es[p.id] = Math.max(.1, +w.t.toFixed(1)); // เวลาที่หนีออกไปได้
   gates.shutter = !!w.sh; gates.exit = exitOpen(w);
   temper(w, dt, live.filter(p => !w.es[p.id])); ghostStep(w, dt, live.filter(p => !w.es[p.id]), solo);
   // ผีแอบย้ายฟิวส์ที่ยังไม่มีใครหยิบ เฉพาะตอนไม่มีใครอยู่ใกล้
@@ -1986,10 +2002,10 @@ function diff(o, w) {
   if (powered(w) && !powered(o)) { if (WILD) { Snd.toll(3); sub('กระดูกครบแล้ว ตะเกียงติดเองทั้งป่า ต้องจุดศาลเทียนตามเลขเลือด', 7); } else { Snd.power(); sub('ไฟติดแล้ว ประตูม้วนหน้าโถงต้องใช้คันโยกสองตัว', 6); } }
   if (WILD) { if (nLit(w) > nLit(o)) { w.lv.forEach((v, i) => { if (v && !o.lv[i]) { const d = L.digits[i]; Snd.play('bell', [d.x, d.z, 1.2, 6], .9, .8); } }); if (w.rt) { Snd.toll(1); sub('เทียนครบทุกศาลแล้ว กลับไปจุดไฟที่เชิงตะกอน', 6); } } if (w.bad > o.bad) { Snd.swell(); Snd.play('moan', null, .7, .7); sub(o.cx && w.t >= o.cx ? 'เทียนดับหมดแล้ว ไม่ทันเวลา เริ่มจากเล่มแรกใหม่' : 'จุดผิดลำดับ เทียนดับหมดทุกศาล เขาได้ยินแล้ว', 6); } }
   if (w.bt.n > o.bt.n) { if (w.bt.to === myId) { Snd.sting(); setTimeout(() => Snd.voice('seen', behind(1.2), 1.1, .85), 900); sub('มีคนบอกมันว่าคุณอยู่ที่ไหน มันกำลังมาหาคุณ', 7); } else if (w.gp === myId) { const q = P.find(p => p.id === w.bt.to); if (q) sub(`มีคนบอกว่า ${q.nm} อยู่ที่${placeOf(q)}`, 8); } else if (w.bt.by === myId) sub('มันปล่อยคุณแล้ว มันกำลังไปหาเพื่อนของคุณ', 6); }
-  if (WILD && w.sh && !o.sh) { Snd.play('fire', [FUSEBOX.x, FUSEBOX.z, 1, 8], 1.4); Snd.scream([FUSEBOX.x, FUSEBOX.z, 1.6, 12]); Snd.slam([cx(EXIT[0]), cz(15), 1, 5]); sub(`ไฟติดแล้ว เขากำลังมา เอาตัวรอดให้ได้ ${FIRE_WAIT} วินาที แล้วไปที่ซุ้มประตูวัด`, 8); }
-  else if (w.sh && !o.sh) { Snd.shutter([cx(EXIT[0]), cz(15), 1, 5]); sub('ประตูม้วนเปิดแล้ว', 4); }
+  if (WILD && w.sh && !o.sh) { Snd.play('fire', [FUSEBOX.x, FUSEBOX.z, 1, 8], 1.4); Snd.scream([FUSEBOX.x, FUSEBOX.z, 1.6, 12]); Snd.slam([cx(EXIT[0]), cz(SHUTTER[1]), 1, 5]); sub(`ไฟติดแล้ว เขากำลังมา เอาตัวรอดให้ได้ ${FIRE_WAIT} วินาที แล้วไปที่ซุ้มประตูวัด`, 8); }
+  else if (w.sh && !o.sh) { Snd.shutter([cx(EXIT[0]), cz(SHUTTER[1]), 1, 5]); sub('ประตูม้วนเปิดแล้ว', 4); }
   if (!WILD && w.xo && !o.xo) { Snd.siren(); Snd.scream([gv.x, gv.z, 1.6, 9]); sub('มันรู้แล้วว่าพวกคุณจะไป', 5); }
-  if (exitOpen(w) && !exitOpen(o)) { Snd.slam([cx(EXIT[0]), cz(20), 1, 5]); Snd.creak([cx(EXIT[0]), cz(20), 1, 5]); sub('ประตูเปิดแล้ว หนีเร็ว', 5); }
+  if (exitOpen(w) && !exitOpen(o)) { Snd.slam([cx(EXIT[0]), cz(EXIT[1]), 1, 5]); Snd.creak([cx(EXIT[0]), cz(EXIT[1]), 1, 5]); sub('ประตูเปิดแล้ว หนีเร็ว', 5); }
   if ((w.ct[myId] || 0) > (o.ct[myId] || 0)) { startScare(); if (me.hid >= 0) unhide(); closeNote(); if (padOpen) closePad(); me.after = w.dn[myId] ? 'down' : 'wake'; }
   for (const p of P) if (!p.me) { if (w.dn[p.id] && !o.dn[p.id]) { Snd.scream([p.x, p.z, 1.5, 6]); sub(p.nm + ' ถูกจับ ไปช่วยเร็ว', 5); } if (w.es[p.id] && !o.es[p.id]) sub(p.nm + ' ออกไปแล้ว', 4); }
   if (o.dn[myId] && !w.dn[myId]) { closeDeal(); if (w.bt.n === o.bt.n) sub('คุณลุกขึ้นได้แล้ว รีบหนีไปก่อนมันกลับมา', 4); Snd.good(); fade = .5; } for (const id in o.dn) if (id !== myId && !w.dn[id] && w.bt.n === o.bt.n && P.some(p => p.id === id)) { Snd.good(); sub(P.find(p => p.id === id).nm + ' ลุกขึ้นแล้ว', 3); } if (w.es[myId] && !o.es[myId]) { sub('คุณออกมาได้แล้ว กำลังรอเพื่อน', 8); unlockSoft(); }
@@ -2227,11 +2243,11 @@ function play(dt, t) {
 }
 const wildGoal = (w, n) => !powered(w) ? `หากระดูกของตาคงมาวางคืนในโลงที่เชิงตะกอน (${n}/${w.fu.length})` : !w.rt ? allFound(w) ? nLit(w) ? `จุดศาลเทียนลำดับที่ ${nLit(w) + 1} ต่อ เทียนจะดับใน ${Math.max(0, Math.ceil(w.cx - w.t))} วินาที` : 'เห็นเลขครบแล้ว จุดศาลเทียนตามลำดับ เริ่มจากเลข 1' : `หาศาลเทียนที่มีเลขเลือด เจอแล้ว ${nFound(w)}/${w.dg.length} ศาล` : !w.sh ? 'กลับไปที่เชิงตะกอน กดค้างเพื่อจุดไฟเผา' : !exitOpen(w) ? `เขากำลังไหม้และกำลังตามหาคุณ รอดอีก ${Math.ceil(w.xo - w.t)} วินาที` : 'ประตูวัดเปิดแล้ว วิ่งไปที่ซุ้มประตู';
 function hud(w) {
-  const n = w.fu.filter(f => f === 1).length, solo = P.length < 2; let g = WILD ? wildGoal(w, n) : !powered(w) ? `หาฟิวส์ไปใส่ตู้ไฟในห้องเก็บของ (${n}/${w.fu.length})` : !w.sh ? (solo ? `ดึงคันโยกในห้องดับจิตกับห้องเครื่องไฟฟ้า ให้ครบใน ${SOLO_LEVER} วินาที` : 'ดึงคันโยกในห้องดับจิตกับห้องเครื่องไฟฟ้าพร้อมกัน') : !w.xo ? allFound(w) ? `เจอเลขครบ ${w.dg.length} หลักแล้ว กดรหัสที่โถงทางออก` : `หาเลขเลือดบนผนัง เจอแล้ว ${nFound(w)}/${w.dg.length} หลัก` : !exitOpen(w) ? `ประตูกำลังเปิด เอาตัวรอดอีก ${Math.ceil(w.xo - w.t)} วินาที` : 'ประตูเปิดแล้ว หนีไปที่ทางออก'; const lv = Math.max(...w.lv); if (!WILD && solo && lv > 0 && !w.sh) g += ` เหลือ ${Math.ceil(lv)}`;
+  const n = w.fu.filter(f => f === 1).length, solo = P.filter(p => p.id !== w.gp).length < 2; let g = WILD ? wildGoal(w, n) : !powered(w) ? `หาฟิวส์ไปใส่ตู้ไฟในห้องเก็บของ (${n}/${w.fu.length})` : !w.sh ? (solo ? `ดึงคันโยกในห้องดับจิตกับห้องเครื่องไฟฟ้า ให้ครบใน ${SOLO_LEVER} วินาที` : 'ดึงคันโยกในห้องดับจิตกับห้องเครื่องไฟฟ้าพร้อมกัน') : !w.xo ? allFound(w) ? `เจอเลขครบ ${w.dg.length} หลักแล้ว กดรหัสที่โถงทางออก` : `หาเลขเลือดบนผนัง เจอแล้ว ${nFound(w)}/${w.dg.length} หลัก` : !exitOpen(w) ? `ประตูกำลังเปิด เอาตัวรอดอีก ${Math.ceil(w.xo - w.t)} วินาที` : 'ประตูเปิดแล้ว หนีไปที่ทางออก'; const lv = Math.max(...w.lv); if (!WILD && solo && lv > 0 && !w.sh) g += ` เหลือ ${Math.ceil(lv)}`;
   if (imGhost()) g = w.t < w.gs ? `รอก่อร่างอีก ${Math.ceil(w.gs - w.t)} วินาที` : 'คุณคือผี เดินชนเพื่อจับ กด E ที่ที่ซ่อนเพื่อกระชากคนข้างใน'; $('goal').textContent = g; const any = Object.keys(me.seenDigits).length; $('code').className = WILD ? 'list' : ''; $('code').hidden = !(any || w.df) || !!w.xo || WILD && !!w.rt || imGhost(); $('code').textContent = WILD ? L.digits.map((d, i) => ({ d, i })).filter(({ i }) => me.seenDigits[i] || w.df >> i & 1).sort((a, b) => (me.seenDigits[a.i] ? a.d.v : 9) - (me.seenDigits[b.i] ? b.d.v : 9)).map(({ d, i }) => `${me.seenDigits[i] ? d.v : '?'} ${roomById(d.room).name}${w.lv[i] || w.rt ? ' ติดแล้ว' : ''}`).join('\n') : L.digits.map((d, i) => me.seenDigits[i] ? d.v : w.df >> i & 1 ? '•' : '_').join(' ');
   $('bat').style.width = me.bat * 100 + '%'; $('sta').style.width = me.sta * 100 + '%'; $('sta').style.background = me.wind ? '#d8584a' : ''; $('held').hidden = !w.fu.includes(myId); $('lives').hidden = !solo; $('lives').textContent = `เหลือ ${w.lf} ชีวิต`;
   const team = P.filter(p => p.ready); if (botOn()) team.splice(Math.floor(bot.slot * (team.length + 1)), 0, { id: '', nm: bot.nm, c: bot.c });
-  list($('team'), solo ? [] : team, p => [p.nm + (w.dn[p.id] ? ' ล้ม' : w.es[p.id] ? ' รอดแล้ว' : ''), PCOL[p.c], w.dn[p.id] ? 'down' : w.es[p.id] ? 'out' : '']); if (mapOpen) drawMap();
+  list($('team'), P.length < 2 ? [] : team, p => [p.nm + (w.dn[p.id] ? ' ล้ม' : w.es[p.id] ? ' รอดแล้ว' : ''), PCOL[p.c], w.dn[p.id] ? 'down' : w.es[p.id] ? 'out' : '']); if (mapOpen) drawMap();
 }
 // คนที่เกินมาในแถบขวา: ชื่อเดียวกันทุกเครื่อง แต่เห็นแค่ครึ่งหนึ่งของกลุ่ม แล้วโผล่ๆ หายๆ
 let bot = null;
@@ -2240,9 +2256,9 @@ const botOn = () => !!bot && W.t > bot.from && Math.sin(W.t * .045 + bot.slot * 
 function list(ul, arr, f) { const s = JSON.stringify(arr.map(f)); if (ul.dataset.s === s) return; ul.dataset.s = s; ul.replaceChildren(...arr.map(a => { const [t, c, k] = f(a), li = document.createElement('li'); li.textContent = t; li.className = k; li.style.setProperty('--c', c); return li; })); }
 const marks = new Set(); // คันโยกที่เราเดินเจอแล้ว
 function drawMap() {
-  const c = $('mapc'); if (c.height !== 470) c.height = 470; const g = c.getContext('2d'), k = Math.min(880 / XS[GW], 450 / YS[GH]); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#c9c3a5'; g.fillRect(0, 0, 900, 780); g.setTransform(k, 0, 0, k, 10, 10);
-  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) { const v = at(i, j); if (!v && !(i === EXIT[0] && j === EXIT[1])) { g.fillStyle = '#2b3a33'; g.fillRect(XS[i] - .02, YS[j] - .02, XS[i + 1] - XS[i] + .04, YS[j + 1] - YS[j] + .04); } else if (v === 1) { g.fillStyle = '#b5ae8d'; g.fillRect(XS[i], YS[j], XS[i + 1] - XS[i] + .02, YS[j + 1] - YS[j] + .02); } }
-  g.fillStyle = '#a3180f'; g.fillRect(XS[EXIT[0]], YS[20] - .1, CELL, .5); g.textAlign = 'center'; g.fillStyle = '#1a211d'; g.font = '700 1.18px Sarabun, sans-serif'; for (const r of ROOMS) g.fillText(r.name, (XS[r.r[0]] + XS[r.r[2] + 1]) / 2, (YS[r.r[1]] + YS[r.r[3] + 1]) / 2 + .35);
+  const c = $('mapc'); if (c.height !== 470) c.height = 470; const g = c.getContext('2d'), k = Math.min(880 / XS[GW], 450 / YS[GH]); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#c9c3a5'; g.fillRect(0, 0, 900, 780); g.setTransform(k, 0, 0, k, (900 - XS[GW] * k) / 2, (470 - YS[GH] * k) / 2); const edge = (i, j) => { for (let v = -1; v < 2; v++) for (let u = -1; u < 2; u++) if (at(i + u, j + v)) return true; return false; };
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) { const v = at(i, j); if (!v && !edge(i, j)) continue; if (!v && !(i === EXIT[0] && j === EXIT[1])) { g.fillStyle = '#2b3a33'; g.fillRect(XS[i] - .02, YS[j] - .02, XS[i + 1] - XS[i] + .04, YS[j + 1] - YS[j] + .04); } else if (v === 1) { g.fillStyle = '#b5ae8d'; g.fillRect(XS[i], YS[j], XS[i + 1] - XS[i] + .02, YS[j + 1] - YS[j] + .02); } }
+  g.fillStyle = '#a3180f'; g.fillRect(XS[EXIT[0]], YS[EXIT[1]] - .1, CELL, .5); g.textAlign = 'center'; g.fillStyle = '#1a211d'; g.font = '700 1.18px Sarabun, sans-serif'; for (const r of ROOMS) g.fillText(r.name, (XS[r.r[0]] + XS[r.r[2] + 1]) / 2, (YS[r.r[1]] + YS[r.r[3] + 1]) / 2 + .35);
   if (!WILD) for (const i of marks) { const l = LEVERS[i], x = l.x + l.nx * .5, z = l.z + l.nz * .5; g.fillStyle = '#a3180f'; g.beginPath(); g.arc(x, z, .62, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillRect(x - .09, z - .38, .18, .56); g.beginPath(); g.arc(x, z - .32, .17, 0, 7); g.fill(); g.fillStyle = '#a3180f'; g.font = '700 .95px Sarabun, sans-serif'; g.fillText('คันโยก', x, z + (l.nz < 0 ? -.8 : 1.45)); }
   g.save(); g.translate(me.x, me.z); g.rotate(-me.yaw); g.fillStyle = '#a3180f'; g.beginPath(); g.moveTo(0, -.85); g.lineTo(.55, .6); g.lineTo(-.55, .6); g.fill(); g.restore();
 }
