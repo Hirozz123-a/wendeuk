@@ -2,7 +2,7 @@
 
 - โมเดลมนุษย์ตั้งต้น โครงกระดูก และน้ำหนักผิว: MakeHuman base mesh และ targets (CC0 1.0) https://github.com/makehumancommunity/makehuman ปรับรูปหน้า ผิว ชุด ผม ฟัน และตาใหม่ทั้งหมด ไม่ใช่ใบหน้าของคนจริงคนใด
 - เครื่องดนตรี: Versilian Community Sample Library (CC0 1.0) https://github.com/sgossner/VCSL ใช้ balafon, finger cymbals, gong, frame drum, tenor recorder, bowed psaltery, dan tranh, hand bells, bass drum, brake drum, suspended cymbal
-- เพลง: แต่งใหม่สำหรับเกมนี้
+- เพลง: แต่งใหม่สำหรับเกมนี้ ยกเว้นแมพโรงแรม ใช้ Daisy Bell ของ Harry Dacre (ค.ศ. 1892 สาธารณสมบัติ) บรรเลงใหม่ด้วยเสียงสังเคราะห์ ร้องด้วยโมเดล Kokoro v0.19 (Apache-2.0)
 - เสียงพูด: โมเดล MMS-TTS Thai ของ Meta (CC BY-NC 4.0 ใช้เชิงพาณิชย์ไม่ได้)
 - three.js และ PeerJS (MIT)
 
@@ -37,3 +37,9 @@
 - 5-117773-A: roaring wind.aiff โดย klangfabrik (CC0) http://www.freesound.org/people/klangfabrik/sounds/117773/
 - 3-144891-A: 20120202 Bangkok Thunderstorm โดย kijjaz (CC0) http://www.freesound.org/people/kijjaz/sounds/144891/
 - 3-103401-A: kast_extreem_kraken.mp3 โดย stijnjobse (CC0) http://www.freesound.org/people/stijnjobse/sounds/103401/
+
+## แมพป่าช้าวัดร้าง (v10)
+- ใบไม้และพื้นดิน: ดัดแปลงจากชุดตัวอย่างของ ez-tree โดย Daniel Greenheck (MIT)
+- เปลือกไม้และแผ่นไม้: ambientCG (CC0)
+- เสียงป่า จิ้งหรีด กบ อีกา หมา ไฟ ไอ และฝีเท้าบนใบไม้: คลิป CC0 จาก Freesound ผ่านชุด ESC-50 (4-181362, 5-187201, 4-188287, 2-122104, 4-181563, 3-146873, 4-117630) ชุดรวมเป็น CC BY-NC
+- ผีตาคง: ปั้นต่อจาก MakeHuman (CC0) ด้วย tools/ghost2/ ใบหน้าไม่ใช่คนจริง เสียงพูดจาก MMS-TTS Thai (CC BY-NC 4.0)
