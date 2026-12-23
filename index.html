@@ -686,11 +686,33 @@ function makeGhost(bare) { // bare = เปิดหน้า ใช้ตอน
     bones[0].position.x = -Math.sin(p * T) * .3 * a * (1 - run * .5); bones[0].rotation.y = -.13 * a * sw; bones[0].rotation.z = Math.sin(p * T) * mix(.07, .05, run) * a; return { a, run, sw, lean, p: p * T };
   };
   g.pose = (t, chase) => {
-    ghostSway.value = t; const j = Math.sin(t * 2.1) * .5 + Math.sin(t * 5.3) * .2, tw = Math.sin(t * 1.7) > .93 ? Math.sin(t * 60) * .22 : 0; o += ((chase ? .92 + Math.sin(t * 21) * .08 : tw ? .3 : .05 + .04 * Math.sin(t * .8)) - o) * .14;
+    ghostSway.value = t; if (!bare && mesh.fringe) mesh.fringe.visible = true; bones[10].rotation.z = bones[13].rotation.z = 0; ul.rotation.y = ur.rotation.y = 0; const j = Math.sin(t * 2.1) * .5 + Math.sin(t * 5.3) * .2, tw = Math.sin(t * 1.7) > .93 ? Math.sin(t * 60) * .22 : 0; o += ((chase ? .92 + Math.sin(t * 21) * .08 : tw ? .3 : .05 + .04 * Math.sin(t * .8)) - o) * .14;
     g.userData.face(o); const w = bare ? { a: 0, run: 0, sw: 0, lean: 0, p: 0 } : stepOn(t, chase);
     neck.rotation.set((chase ? -.12 : .12) - w.lean * .45 + .05 * w.a * Math.sin(w.p * 2), tw * .5 + .09 * w.a * w.sw, .10 + j * .03 - .05 * w.a * Math.sin(w.p)); head.rotation.set((chase ? -.12 : .12) - w.lean * .3 + .07 * w.run * Math.sin(w.p * 2 + 1), tw, .26 + j * .06 + tw * .5 + .06 * w.a * Math.sin(w.p + .8));
     const A = (sh, el, ha, s) => { sh.rotation.x = chase ? -1.45 - w.lean * .5 + (w.run > .1 ? s * w.sw * .34 : Math.sin(t * 9 + s) * .18) : -.10 + j * .05 + s * w.sw * .13 * w.a; sh.rotation.z = s * (chase ? .06 : .05); el.rotation.x = chase ? -.32 + Math.sin(t * 13 + s * 2) * .22 : -.24 - j * .06; ha.rotation.x = chase ? .55 + Math.sin(t * 17 + s) * .25 : .1 + j * .05; }; A(ul, ll, hl, 1); A(ur, lr, hr, -1);
     for (const e of eyes) e.rotation.set(Math.sin(t * 31) * .015, Math.sin(t * 27) * .02, 0);
+  };
+  // ท่าในเหตุการณ์หลอน วางทับท่าปกติ  q = วินาทีตั้งแต่โผล่ w = ระยะที่คลานไปแล้ว (เมตร)
+  g.act = (t, k, q, w = 0) => {
+    const jit = (n, a) => (Math.sin(Math.floor(t * 17) * 12.9898 + n * 78.233) * 43758.5453 % 1) * a, arm = (s, e, h, x, el, z = 0, ha = 0) => { s.rotation.set(x, 0, z); e.rotation.set(el, 0, 0); h.rotation.x = ha; };
+    if (mesh.fringe && (k === 'loom' && w || k === 'blink' && w > 2)) mesh.fringe.visible = false; // ตอนประชิดตัว ผมเปิดให้เห็นหน้าเต็มๆ
+    if (k === 'stand') { // ยืนหันหลัง แล้วหันมาแต่หัว ทีละกระตุก
+      const a = jerk((q - 1) / 2.7, 5) * 2.75, m = ease(3.7, 4.1, q); neck.rotation.y = a * .42; head.rotation.y = a * .58; head.rotation.z = .2 + .35 * m + jit(1, .12) * m; head.rotation.x = -.05; g.userData.face(m * 1.25); arm(ul, ll, hl, -.05 + jit(2, .1) * m, -.2, .06); arm(ur, lr, hr, -.05 + jit(3, .1) * m, -.2, -.06);
+    } else if (k === 'crawl' || k === 'ceil') { // คลานสี่ขาแบบแมงมุม คอแหงนมองตลอด
+      const p = w * 5.2, s = Math.sin(p), c = Math.cos(p), L = 1.38 + .05 * s, H = .47 + .03 * Math.abs(c); legs([[.25 + .6 * s, 1.62 - .25 * s, -.7], [.25 - .6 * s, 1.62 + .25 * s, -.7]], L); bones[0].position.y = D.foot + H / GS; bones[0].rotation.set(L, .16 * c, .12 * s); bones[10].rotation.z = .34; bones[13].rotation.z = -.34;
+      arm(ul, ll, hl, -L - .15 - .62 * s, -.62 - .35 * Math.max(0, c), .5, -.7); arm(ur, lr, hr, -L - .15 + .62 * s, -.62 - .35 * Math.max(0, -c), -.5, -.7);
+      neck.rotation.set(-.72, .1 * s, .1 + jit(1, .1)); head.rotation.set(-.62, jit(2, .16), .45 * Math.sin(q * 1.3) + jit(3, .22)); g.userData.face(.55 + .5 * Math.abs(Math.sin(q * 6)));
+    } else if (k === 'rise') { // นอนแข็งทื่อแล้วลุกขึ้นทั้งตัวโดยไม่งอเข่า  ตัวกลุ่มหมุนที่ส้นเท้า
+      const u = 1 - ease(1.2, 3.6, q), m = ease(3.7, 4, q); arm(ul, ll, hl, -.02, -.05, .03); arm(ur, lr, hr, -.02, -.05, -.03); if (u > 0 && u < 1) { ul.rotation.x += jit(1, .1); ur.rotation.x += jit(2, .1); } neck.rotation.set(.1 * (1 - u) + jit(3, .08) * (u > 0 && u < 1), 0, 0); head.rotation.set(.35 * (1 - m) * (1 - u) - .15 * m, jit(4, .2) * m, .55 * m); g.userData.face(m * 1.2);
+    } else if (k === 'peek') { // โผล่หน้าจากหลังมุม มือเกาะขอบ
+      neck.rotation.set(.05, 0, g.userData.side * .25); head.rotation.set(.02, 0, g.userData.side * (.25 + .25 * ease(1.6, 2, q)) + jit(1, .02)); const S = g.userData.side > 0 ? [ur, lr, hr] : [ul, ll, hl]; arm(...S, -1.5, -.9, -g.userData.side * .2, .7); g.userData.face(.12 + .8 * ease(2, 2.5, q));
+    } else if (k === 'tense') { // ชักทั้งตัวก่อนพุ่ง
+      const m = ease(0, .8, q); bones[0].rotation.z += jit(1, .1) * m; neck.rotation.set(-.2 * m + jit(2, .3) * m, jit(3, .5) * m, jit(4, .4) * m); head.rotation.set(jit(5, .3) * m, jit(6, .7) * m, .3 + jit(7, .5) * m); arm(ul, ll, hl, -.3 * m + jit(8, .35) * m, -.7 * m, .25 * m, .6 * m); arm(ur, lr, hr, -.3 * m + jit(9, .35) * m, -.7 * m, -.25 * m, .6 * m); g.userData.face(m * .9);
+    } else if (k === 'blink') { // ไฟดับแต่ละครั้ง ท่าเปลี่ยนไปหนึ่งท่า ใกล้ขึ้นหนึ่งช่วง  w = ครั้งที่
+      const V = [[-.05, -.2, .1, .15, 0], [-.6, -.9, .5, -.5, .3], [-2.7, -.5, -.2, .7, .7], [-1.5, -.25, -.35, -.25, 1.3]][Math.min(3, w)]; arm(ul, ll, hl, V[0], V[1], .12, .4); arm(ur, lr, hr, V[0] * (w === 1 ? .2 : 1), V[1], -.12, .4); neck.rotation.set(V[2], 0, V[3] * .4); head.rotation.set(V[2] * .5, 0, V[3] + jit(1, .03)); g.userData.face(V[4]);
+    } else if (k === 'loom') { // อยู่ข้างหลัง ค่อยๆ โน้มลงมาหาหน้า พอหันไปเจอจึงกระชาก
+      const m = ease(0, 5, q), n = w ? 1 : 0; legs([[.02, .05, -.62], [.02, .05, -.62]], .1 + .2 * m); neck.rotation.set(.1 - .6 * n, 0, .1); head.rotation.set(-.1 - .4 * n + jit(1, .25) * n, jit(2, .3) * n, .5 * m + jit(3, .4) * n); arm(ul, ll, hl, -.9 * m - .7 * n, -.5, .1, .6); arm(ur, lr, hr, -.9 * m - .7 * n, -.5, -.1, .6); g.userData.face(.15 + 1.2 * n);
+    }
   };
   return g;
 }
@@ -711,6 +733,8 @@ function makeLegs(D, bones, L, part) {
   const rot = (v, a) => [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a)];
   return (ang, lean, air = 0) => { let low = 1e9; for (const k of [0, 1]) { const [h, n, f] = ang[k]; L[k].forEach((b, j) => bones[b].rotation.x = [-h - lean, n, -f][j]); const A = -h, B = A + n, C = B - f; let y = rot(hip[k], lean)[0] + rot(seg[k][0], A)[0] + rot(seg[k][1], B)[0]; for (const q of foot[k]) low = Math.min(low, y + rot(q, C)[0]); } bones[0].rotation.x = lean; bones[0].position.y = D.foot - low + air; };
 }
+// ขยับเป็นจังหวะกระตุก n ครั้งจาก 0 ถึง 1
+const jerk = (x, n) => { x = Math.max(0, Math.min(.9999, x)) * n; const i = Math.floor(x); return (i + ease(.55, .8, x - i)) / n; };
 const mix = (a, b, k) => a + (b - a) * k, ease = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
 function folkParts() {
   if (folkKit) return folkKit; const L = o => new THREE.MeshStandardMaterial(o), eye = canvasTex(256, 128, (g, w, h) => { g.fillStyle = '#e6ded2'; g.fillRect(0, 0, w, h); const q = g.createRadialGradient(64, 64, 2, 64, 64, 21); q.addColorStop(0, '#070403'); q.addColorStop(.42, '#0a0604'); q.addColorStop(.5, '#4a2c18'); q.addColorStop(.9, '#24140b'); q.addColorStop(1, 'rgba(30,18,10,0)'); g.fillStyle = q; g.fillRect(40, 40, 48, 48); const e = g.createLinearGradient(0, 30, 0, 62); e.addColorStop(0, 'rgba(40,20,14,.85)'); e.addColorStop(1, 'rgba(40,20,14,0)'); g.fillStyle = e; g.fillRect(0, 0, w, 64); });
@@ -733,6 +757,7 @@ function makeAvatar(ci) {
     // แขนแกว่งสวนกับขา แขนขวาถือไฟฉายไว้ข้างหน้าจึงแกว่งน้อยกว่า
     const arm = -sw * mix(.38, .85, run) * a; ul.rotation.set(-arm + mix(.04, .12, run), 0, mix(.03, .1, run) + br * .006); ll.rotation.x = -mix(.16 + .16 * a, 1.5, run) - arm * .3; hl.rotation.x = -.05; ur.rotation.set(-.35 + arm * mix(.16, .5, run) + .16 * run, 0, -.04 - .06 * run); lr.rotation.set(-1.02 - .22 * run + arm * .12 + br * .012, 0, 0); hr.rotation.x = -.12 + .14 * run;
   };
+  g.crane = (k, t) => { neck.rotation.z += k * .5; head.rotation.set(-.1 * k, Math.sin(t * 23) * .06 * k, k * .85); ul.rotation.x *= 1 - k; ur.rotation.x += .3 * k; lr.rotation.x *= 1 - .8 * k; bones[0].rotation.z += k * .06; }; // คอพับข้างผิดคน
   return g;
 }
 function textSprite(text, col = '#e8e4d0', bg) {
@@ -1459,7 +1484,7 @@ const P2PLobby = {
   async join(name, creating) { const r = new PeerRoom(name); try { creating ? await r.create() : await r.join(); } catch (e) { r.leave(); throw e; } return r; },
 };
 // เปิดเป็นเว็บ: ถามรุ่นล่าสุดเป็นระยะ ถ้ามีรุ่นใหม่ให้โหลดหน้าใหม่เอง แต่รอจนอยู่หน้าเมนู ไม่ตัดเกมที่กำลังเล่น
-const BUILD = '8fba70fd19c8';
+const BUILD = '3b1353f987ab';
 if (/^https?:$/.test(location.protocol)) {
   let next = null, last = -1e9; { const u = new URL(location.href); if (u.searchParams.has('v')) { u.searchParams.delete('v'); history.replaceState(null, '', u); } }
   const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
@@ -1868,7 +1893,7 @@ function hostStep(dt) {
   // เหตุการณ์หลอนร่วม: บางคนเห็น บางคนไม่เห็น
   if (live.length && (G.evT -= dt) < 0) {
     const a = live.slice().sort((p, q) => (G.met[p.id] || 0) - (G.met[q.id] || 0))[0], c = clearCells().filter(([x, z]) => { const d = Math.hypot(x - a.x, z - a.z); return d > 5 && d < 11 && los(a.x, a.z, x, z); }), q = c[Math.random() * c.length | 0]; G.evT = 170 + Math.random() * 90;
-    if (q) { let k = ['stand', 'ceil', 'dark', 'stand', 'red'][Math.random() * 5 | 0]; if (k === 'ceil' && !indoorAt(q[0], q[1])) k = 'stand'; const who = shuffle(live.map(p => p.id), Math.random).slice(0, Math.max(1, Math.floor(live.length / 2))); if (!who.includes(a.id)) who[0] = a.id; G.met[a.id] = Math.max(G.met[a.id] || 0, w.t - 40); w.ev = { n: w.ev.n + 1, k, who, x: q[0], z: q[1] }; }
+    if (q) { let k = ['stand', 'ceil', 'crawl', 'rise', 'blink', 'dark', 'red'][Math.random() * 7 | 0]; if (k === 'ceil' && !indoorAt(q[0], q[1])) k = 'crawl'; const who = shuffle(live.map(p => p.id), Math.random).slice(0, Math.max(1, Math.floor(live.length / 2))); if (!who.includes(a.id)) who[0] = a.id; G.met[a.id] = Math.max(G.met[a.id] || 0, w.t - 40); w.ev = { n: w.ev.n + 1, k, who, x: q[0], z: q[1] }; }
   }
   // ประตูขยับเองเป็นครั้งคราว
   if ((G.drT = (G.drT ?? 100) - dt) < 0) { G.drT = 95 + Math.random() * 80; const c = leaves.map((D, k) => k).filter(k => live.some(p => { const d = Math.hypot(p.x - leaves[k].x, p.z - leaves[k].z); return d > 2.5 && d < 11; }) && doorFree(k, P)); if (c.length) { const k = c[Math.random() * c.length | 0]; turnDoor(w, k, w.dr[k] === '0' ? 1 : 0); if (G.ds) G.ds = G.ds.slice(0, k) + w.dr[k] + G.ds.slice(k + 1); } }
@@ -2060,12 +2085,48 @@ function padKey(k) { if (padMsg) return; if (k === 'ลบ') padVal = padVal.sli
 // ---------- จังหวะหลอน (แต่ละคนเจอไม่เหมือนกัน) ----------
 let ph = { t: 0 }, fk = { t: 0 }, blackout = 0, redT = 0, talkT = 9, lastHaunt = '', hs = 0, omenT = 0, omens = 0;
 const behind = (d = 1.6) => [me.x + Math.sin(me.yaw) * d, me.z + Math.cos(me.yaw) * d, 1.6, 1.5];
-function show(k, x, z, t) { phantom.position.set(x, k === 'ceil' ? WALL_H - .05 : 0, z); phantom.rotation.set(0, Math.atan2(me.x - x, me.z - z), k === 'ceil' ? Math.PI : 0); phantom.visible = true; ph = { t, k }; }
+// เหตุการณ์หลอนที่เห็นตัว: ท่าแสดง ระยะที่หายไป และตอนจบ
+const ACTS = { stand: [6.5, 3], peek: [4.2, 2.2], crawl: [9, 1.9], ceil: [8, 1.7], rise: [6.2, 2.4], blink: [9, 1.5], rush: [5.5, 1.3], back: [12, .7], gone: [.7, .3] };
+function show(k, x, z, o = {}) {
+  if (k === 'blink' && calm || k === 'ceil' && !indoorAt(x, z)) k = 'stand'; const yaw = Math.atan2(me.x - x, me.z - z), D = ACTS[k] || ACTS.stand; phantom.rotation.order = 'YXZ';
+  phantom.position.set(x, k === 'ceil' ? WALL_H - .03 : 0, z); phantom.rotation.set(0, yaw + (k === 'stand' ? Math.PI * .97 : 0), k === 'ceil' ? Math.PI : 0); ph = { t: D[0], k, q: 0, w: 0, n: 0, x, z, yaw, seen: 0, hx: 0, hz: 0, ...o }; phantom.userData.side = o.side || 1; phantom.visible = true; actStep(0);
+}
+const boneSnap = (g = 1) => Snd.play('snap', [phantom.position.x, phantom.position.z, 1.5, 3], 1.5 * g, .55 + Math.random() * .3);
+// ขยับฉากหนึ่งเฟรม คืน true เมื่อจบ
+function actStep(dt) {
+  const p = phantom, k = ph.k, dx = me.x - p.position.x, dz = me.z - p.position.z, d = Math.hypot(dx, dz) || 1, q = ph.q += dt, go = v => { const s = Math.min(v * dt, Math.max(0, d - 1)); if (navLine(p.position.x, p.position.z, p.position.x + dx / d * s, p.position.z + dz / d * s)) { p.position.x += dx / d * s; p.position.z += dz / d * s; ph.w += s; } p.rotation.y = Math.atan2(dx, dz); };
+  if (k === 'rush') { if (q < 1.15) { p.pose(T, false); p.act(T, 'tense', q); if (!ph.n) { ph.n = 1; boneSnap(); } } else { if (ph.n === 1) { ph.n = 2; Snd.voice('run', [p.position.x, p.position.z, 1.6, 4], 1.3, 1.15); } go(7.4); p.pose(T, true); } return; }
+  p.pose(T, false);
+  if (k === 'crawl' || k === 'ceil') { const v = q < .9 ? 0 : (k === 'ceil' ? 2.1 : 2.7) * Math.max(0, Math.sin(q * 4.2) + .35) * (d < 4 ? 1.7 : 1); go(v); p.act(T, k, q, ph.w); if (Math.floor(ph.w * 1.7) > ph.n) { ph.n++; Snd.wet([p.position.x, p.position.z, k === 'ceil' ? 2.5 : .2, 3]); if (ph.n % 2) boneSnap(.5); } }
+  else if (k === 'stand') { p.act(T, k, q); const n = Math.floor(Math.max(0, Math.min(1, (q - 1) / 2.7)) * 5); if (n > ph.n) { ph.n = n; boneSnap(); } if (q > 3.7 && !ph.w) { ph.w = 1; Snd.play('moan', [p.position.x, p.position.z, 1.6, 3], 1.1, .8); } }
+  else if (k === 'rise') { const u = 1 - ease(1.2, 3.6, q); p.rotation.x = -Math.PI / 2 * u; p.position.y = .13 * u; p.act(T, k, q); if (q > 1.2 && !ph.n) { ph.n = 1; Snd.creak([p.position.x, p.position.z, .5, 3]); } if (q > 3.7 && ph.n === 1) { ph.n = 2; boneSnap(1.3); Snd.play('gasp', [p.position.x, p.position.z, 1.6, 3], 1.4, .7); } if (q > 4.6) { go(1.5); p.rotation.x = 0; } }
+  else if (k === 'peek') { const s = ease(0, 1.5, q) * (1 - ease(3.5, 3.75, q)), a = p.userData.side; p.rotation.z = a * .4 * s; p.position.x = ph.x + ph.hx * (1 - s) * .5; p.position.z = ph.z + ph.hz * (1 - s) * .5; p.act(T, k, q); if (q > .5 && !ph.n) { ph.n = 1; Snd.play('breathf', [p.position.x, p.position.z, 1.6, 2], 1.4, .8); } }
+  else if (k === 'blink') { const n = Math.min(4, Math.floor(q / 1.55)); if (n > ph.n) { ph.n = n; if (n > 3) { ph.t = -1; return; } blackout = .42; const f = Math.min(d - 1.2, (d - 1.9) / (4 - n) + .3), x = p.position.x + dx / d * f, z = p.position.z + dz / d * f; if (f > 0 && navLine(p.position.x, p.position.z, x, z)) { p.position.x = x; p.position.z = z; } p.rotation.y = Math.atan2(me.x - p.position.x, me.z - p.position.z); Snd.click(); boneSnap(.7 + n * .3); } p.act(T, k, q, ph.n); }
+  else if (k === 'back' || k === 'gone') { if (k === 'gone') go(2.2); p.act(T, 'loom', k === 'gone' ? 5 : q, k === 'gone' ? 1 : 0); p.rotation.y = Math.atan2(dx, dz); }
+}
 function shared(e) {
   if (e.k === 'dark') { blackout = 4.5; Snd.slam([e.x, e.z, 1, 4]); setTimeout(() => Snd.voice('lights', [e.x, e.z, 1.6, 3]), 1500); return; } if (!e.who.includes(myId)) return;
-  if (e.k === 'red') { redT = 4; Snd.voice('nobody', null, .5); return; } if (Math.hypot(e.x - me.x, e.z - me.z) > 2.5) { show(e.k, e.x, e.z, 7); ph.shy = 1; }
+  if (e.k === 'red') { redT = 4; Snd.voice('nobody', null, .5); return; } if (Math.hypot(e.x - me.x, e.z - me.z) > 2.5) { show(e.k, e.x, e.z); ph.shy = ph.k === 'stand'; }
 }
 function personalWriting() { const m = art.writing.filter(m => { const d = Math.hypot(m.position.x - me.x, m.position.z - me.z); return !m.userData.mine && d > 3 && d < 16 && !los(me.x, me.z, m.position.x + Math.sin(m.rotation.y) * .3, m.position.z + Math.cos(m.rotation.y) * .3); })[0]; if (!m) return false; m.userData.mine = m.material.map; m.material.map = bloodText(nick() + '|เห็นแล้วนะ'); return true; }
+// มุมให้โผล่หน้า: จุดที่มองไม่เห็นแต่ติดกับจุดที่มองเห็น
+// มองเห็นจริงไหม: นับวงกบ บานประตู และของใหญ่ด้วย ไม่ใช่แค่ผนัง
+function viewer(tall) { // tall: นับเฉพาะของสูงท่วมหัว ใช้เป็นที่ซ่อน
+  const near = q => q[0] < me.x + 11 && q[2] > me.x - 11 && q[1] < me.z + 11 && q[3] > me.z - 11, B = boxes.filter(q => near(q) && (!tall || LOCKERS.some(l => l.x > q[0] - .1 && l.x < q[2] + .1 && l.z > q[1] - .1 && l.z < q[3] + .1) || DOORS.some(d => Math.hypot(cx(d[0]) - (q[0] + q[2]) / 2, cz(d[1]) - (q[1] + q[3]) / 2) < CELL / 2 && Math.min(q[2] - q[0], q[3] - q[1]) < .27))); leaves.forEach((D, k) => { if (doorOpen[k] && near(D.box)) B.push(D.box); });
+  LEAVES.forEach(([i, j, , v], k) => { const x = cx(i), z = cz(j), q = v ? [x - .06, z - .7, x + .06, z + .7] : [x - .7, z - .06, x + .7, z + .06]; if (!doorOpen[k] && near(q)) B.push(q); });
+  return (x, z) => {
+    if (!los(me.x, me.z, x, z)) return false; const dx = x - me.x || 1e-6, dz = z - me.z || 1e-6;
+    for (const q of B) { const a = (q[0] - me.x) / dx, b = (q[2] - me.x) / dx, c = (q[1] - me.z) / dz, d = (q[3] - me.z) / dz; if (Math.max(0, Math.min(a, b), Math.min(c, d)) < Math.min(1, Math.max(a, b), Math.max(c, d))) return false; }
+    return true;
+  };
+}
+function peekSpot() {
+  const view = viewer(), hard = viewer(1);
+  const C = shuffle(clearCells().slice(), Math.random), front = (x, z) => ((x - me.x) * -Math.sin(me.yaw) + (z - me.z) * -Math.cos(me.yaw)) / (Math.hypot(x - me.x, z - me.z) || 1);
+  for (const [x, z] of C) { const d = Math.hypot(x - me.x, z - me.z); if (d < 4 || d > 9.5 || front(x, z) < .72 || !view(x, z)) continue; const ux = (x - me.x) / d, uz = (z - me.z) / d;
+    for (const s of [-1, 1]) { const px = -uz * s, pz = ux * s; let e = 0; while (e < 1.5 && hard(x + px * e, z + pz * e)) e += .06; if (e >= 1.5 || e < .3) continue; const h = e + .3, X = x + px * h, Z = z + pz * h; if (hard(X, Z) || hard(X + px * .3, Z + pz * .3) || hard(X - px * .1, Z - pz * .1) || !view(X - px * .66, Z - pz * .66) || !navLine(x, z, X, Z) || !navLine(X, Z, X + px * .3, Z + pz * .3)) continue; return { x: X, z: Z, hx: px, hz: pz, side: s }; } }
+  return null;
+}
 function seenCell(a, b, dot) { const o = []; for (const [x, z] of clearCells()) { const dx = x - me.x, dz = z - me.z, d = Math.hypot(dx, dz); if (d < a || d > b) continue; const c = (dx * -Math.sin(me.yaw) + dz * -Math.cos(me.yaw)) / d; if (c > dot && los(me.x, me.z, x, z)) o.push([x, z]); } return o[Math.random() * o.length | 0]; }
 const dread = () => 1 + Math.min(.4, Math.max(0, me.lone - 120) / 300); // ไม่เจอผีนานยังโดนบ่อยขึ้น แต่ไม่เกิน 1.4 เท่า
 // ---------- ฉากผีถึงตัว ----------
@@ -2104,24 +2165,30 @@ function omen() {
   omenT = 17; omens++; const a = Math.random() * 6.3, at = d => [me.x + Math.cos(a) * d, me.z + Math.sin(a) * d, 1, 5], ok = () => mode === 'play' && omenT > 0, n = W.no; if (WILD) Snd.toll(1); else Snd.play('moan2', at(20), .8, .75);
   if (omens < 3) sub(WILD ? 'แมลงเงียบไปทั้งป่า' : 'อากาศเย็นลงกะทันหัน', 4); for (const [t, d, k] of [[4500, 19, 4], [9500, 15, 3], [13500, 11, 3]]) setTimeout(() => { if (ok() && W.no === n) for (let i = 0; i < k; i++) setTimeout(() => ok() && Snd.wet(at(d - i * .5)), i * 620); }, t);
 }
+// จุดข้างหน้าที่เดินตรงมาหาเราได้ free = ต้องมีที่ให้นอนยาวไปข้างหลัง (เมตร)
+function straight(a, b, free = 0) { for (let k = 0; k < 6; k++) { const c = seenCell(a, b, .78); if (!c) return null; const d = Math.hypot(c[0] - me.x, c[1] - me.z), x = (c[0] - me.x) / d, z = (c[1] - me.z) / d; if (navLine(me.x, me.z, c[0], c[1]) && (!free || navLine(c[0], c[1], c[0] + x * free, c[1] + z * free))) return c; } return null; }
 function haunt() {
   const mates = P.filter(p => !p.me && p.ready && !W.dn[p.id] && p.id !== W.gp); if (botOn() && mates.length) mates.push(bot, bot); const m = mates[Math.random() * mates.length | 0], b = behind(), far = d => { const a = Math.random() * 6.3; return [me.x + Math.cos(a) * d, me.z + Math.sin(a) * d, 1, 3]; };
   const E = {
 lie: murmur, steps() { for (let i = 0; i < 6; i++) setTimeout(() => Snd.wet(behind(2.8 - i * .32)), i * 430); }, knock() { Snd.knock(far(11)); }, laughin() { Snd.play('laugh', behind(.9), .8, .8); }, weep() { Snd.cry(far(14)); }, slam() { Snd.slam(far(15)); }, scrape() { Snd.scrape(far(13)); }, giggle() { Snd.giggle(far(6)); },
     dark() { blackout = 2.6; Snd.click(); setTimeout(() => Snd.voice('behind', behind(.8), .9), 900); },
-    peek() { const c = seenCell(7, 15, .75); if (!c) return false; show('stand', c[0], c[1], 1.3); Snd.swell(); },
-    ceil() { const c = seenCell(4, 9, .7); if (!c || !indoorAt(c[0], c[1])) return false; show('ceil', c[0], c[1], 2.2); Snd.creak([c[0], c[1], 2.6, 3]); },
-    rush() { const c = seenCell(8, 14, .85); if (!c) return false; show('rush', c[0], c[1], 4); Snd.voice('run', [c[0], c[1], 1.6, 4], 1.2, 1.15); },
-    back() { const x = me.x + Math.sin(me.yaw) * 2.1, z = me.z + Math.cos(me.yaw) * 2.1; if (!navLine(me.x, me.z, x, z)) return false; show('back', x, z, 12); Snd.voice('breath', [x, z, 1.6, 1.5], .7); },
+    peek() { const c = peekSpot(); if (!c) return false; show('peek', c.x, c.z, c); },
+    stand() { const c = seenCell(5, 11, .8); if (!c) return false; show('stand', c[0], c[1]); Snd.swell(); },
+    crawl() { const c = straight(6, 12); if (!c) return false; show('crawl', c[0], c[1]); Snd.play('moan2', [c[0], c[1], .4, 4], 1.3, .8); },
+    rise() { const c = straight(4, 8, 2); if (!c) return false; show('rise', c[0], c[1]); },
+    blink() { const c = straight(8, 14); if (!c || calm) return false; blackout = .3; show('blink', c[0], c[1]); Snd.click(); },
+    ceil() { const c = straight(5, 10); if (!c || !indoorAt(c[0], c[1]) || !indoorAt(me.x, me.z)) return false; show('ceil', c[0], c[1]); Snd.creak([c[0], c[1], 2.6, 3]); },
+    rush() { const c = straight(8, 14); if (!c) return false; show('rush', c[0], c[1]); },
+    back() { const x = me.x + Math.sin(me.yaw) * 2.1, z = me.z + Math.cos(me.yaw) * 2.1; if (!navLine(me.x, me.z, x, z)) return false; show('back', x, z); Snd.voice('breath', [x, z, 1.6, 1.5], .7); },
     name() { if (!personalWriting()) return false; Snd.creak(behind(4)); },
     red() { redT = 3.5; Snd.play('moan', null, .8, .8); },
     lunge() { if (T < 150 || T - lungeT < 260 || me.hid >= 0 || W.g[3] && Math.hypot(W.g[0] - me.x, W.g[1] - me.z) < 18) return false; lungeT = T; me.after = 'ghost'; startScare(true); }, // ภาพหลอนพุ่งใส่หน้า นานๆ ครั้งเท่านั้น
     cry() { Snd.voice('help', far(8), 1.2); }, // เสียงเรียกให้ช่วย ทั้งที่ไม่มีใครล้ม
-    friend() { if (!m) return false; const c = seenCell(6, 12, .3); if (!c) return false; free(fake); fake = makeAvatar(m.c); const n = textSprite(m.nm); n.position.y = 1.98; fake.add(n); fake.position.set(c[0], 0, c[1]); fake.rotation.y = Math.atan2(c[0] - me.x, c[1] - me.z); fake.walk(T, 0); scene.add(fake); fk.t = 14; },
+    friend() { if (!m) return false; const c = seenCell(6, 12, .3); if (!c) return false; free(fake); fake = makeAvatar(m.c); const n = textSprite(m.nm); n.position.y = 1.98; fake.add(n); fake.position.set(c[0], 0, c[1]); fake.rotation.y = Math.atan2(c[0] - me.x, c[1] - me.z); fake.walk(T, 0); scene.add(fake); fk = { t: 14 }; },
     chat() { if (!m) return false; log(m.nm, ['อย่าหันไปนะ', 'เมื่อกี้ใครเดินข้างหลังคุณ', 'ทำไมคุณมีสองคน', 'ฉันอยู่ข้างหลังคุณ'][Math.random() * 4 | 0], '#8a1f18'); Snd.click(); }, // แชตที่เพื่อนไม่ได้พิมพ์
   };
   // ไล่ระดับ: ไกล ใกล้ ชิด แล้วค่อยปล่อยของจริง จากนั้นเงียบยาวให้ลืม
-  const ladder = [['weep', 'slam', 'scrape', 'knock'], ['steps', 'giggle', 'lie', 'lie', 'name', 'cry', 'chat'], ['peek', 'friend', 'dark', 'red', 'lie', 'laughin'], ['back', 'rush', 'ceil', 'lunge', 'peek']][hs];
+  const ladder = [['weep', 'slam', 'scrape', 'knock'], ['steps', 'giggle', 'lie', 'lie', 'name', 'cry', 'chat'], ['peek', 'peek', 'stand', 'friend', 'dark', 'red', 'lie'], ['back', 'rush', 'crawl', 'ceil', 'rise', 'blink', 'lunge']][hs];
   for (const k of shuffle(ladder.filter(k => k !== lastHaunt), Math.random)) if (E[k]() !== false) { lastHaunt = k; hs = (hs + 1) % 4; return [150, 32, 30, 24][hs] + Math.random() * [70, 20, 18, 14][hs]; }
   return 4;
 }
@@ -2185,7 +2252,7 @@ function tick(dt) {
 }
 function menuView(dt, t) {
   hemi.intensity = WILD ? 2.6 : 1.2; bounce.intensity = 1.2; const mx = cx(2), mz = cz(6); bounce.position.set(mx + 8, 1.2, mz); hemi.color.set(WILD ? 0x6c8bb0 : 0x5a7480); cam.position.set(mx, 1.5, mz); cam.rotation.set(-.02 + Math.sin(t * .4) * .008, -Math.PI / 2 + .22 + Math.sin(t * .23) * .03, 0); spot.intensity = 100; spot.position.set(mx, 1.3, mz + .2); spotT.position.set(mx + 21, 1.1 + Math.sin(t * .5) * .1, mz); remote.forEach(r => r.intensity = 0);
-  if (mode === 'end') { phantom.visible = false; } else { phantom.visible = true; phantom.position.set(mx + 12 - Math.min(1.4, t * .03), 0, mz - .1); phantom.rotation.y = -Math.PI / 2; phantom.pose(t, false); }
+  if (mode === 'end') { phantom.visible = false; } else { phantom.visible = true; phantom.rotation.set(0, 0, 0); phantom.position.set(mx + 12 - Math.min(1.4, t * .03), 0, mz - .1); phantom.rotation.y = -Math.PI / 2; phantom.pose(t, false); }
   lamps(t, true, null); art.outside.visible = false; Snd.frame(dt, cam.position, cam.rotation.y, null, 99, false, false);
 }
 function play(dt, t) {
@@ -2226,13 +2293,16 @@ function play(dt, t) {
   if (!down && !out && !mine && me.scare <= 0 && (nextEvent -= dt * dread()) < 0) nextEvent = gOn && gd < 14 || w.om || omenT > 0 ? 25 : haunt(); // ผีตัวจริงอยู่ใกล้ ไม่ต้องหลอกซ้อน
   if (omenT > 0) omenT -= dt;
   if (phantom.visible) {
-    const x = phantom.position.x - me.x, z = phantom.position.z - me.z, d = Math.hypot(x, z) || 1, see = (x * -sy + z * -cy) / d; phantom.pose(t, ph.k === 'rush'); ph.t -= dt;
-    if (ph.k === 'rush') { phantom.position.x -= x / d * 6.5 * dt; phantom.position.z -= z / d * 6.5 * dt; } if (ph.k === 'back' && see > .55) { Snd.sting(); ph.k = 'gone'; ph.t = Math.min(ph.t, .45); }
-    if (ph.t < 0 || d < (ph.k === 'back' || ph.k === 'gone' ? .7 : ph.k === 'rush' ? 1.3 : 3) || (ph.shy && see > .97 && d < 5)) { phantom.visible = false; blackout = ph.k === 'rush' ? 1.2 : .5; if (ph.k === 'rush') Snd.sting(); }
+    ph.t -= dt; actStep(dt); const x = phantom.position.x - me.x, z = phantom.position.z - me.z, d = Math.hypot(x, z) || 1, see = (x * -sy + z * -cy) / d;
+    if (see > .6 && !ph.seen) { ph.seen = 1; if (ph.k !== 'back' && ph.k !== 'peek') Snd.play('heart', null, .9, .9); }
+    if (ph.k === 'back' && see > .55) { Snd.sting(); boneSnap(1.4); ph.k = 'gone'; ph.t = .7; }
+    if (ph.t < 0 || d < (ACTS[ph.k] || ACTS.stand)[1] || ph.shy && ph.q > 4.6 && see > .97 && d < 5) { // จบฉาก: ถ้ามันเข้ามาถึงตัว ไฟดับและกรีดร้องชิดหู
+      const big = ph.k !== 'peek' && ph.k !== 'stand' && ph.k !== 'gone' && ph.seen && d < 4; phantom.visible = false; blackout = big || ph.k === 'gone' ? 1.2 : ph.k === 'peek' ? 0 : .5; if (big) { Snd.sting(); Snd.play('scream2', [me.x, me.z, 1.6, 2], .9, WILD ? .7 : .95); }
+    }
   }
   // ผีพูดเมื่ออยู่ใกล้
   if (gOn && !mine && gd < 17 && (talkT -= dt) < 0) { const v = chase ? ['seen', 'run', 'bed'] : me.hid >= 0 ? ['where', 'breath', 'where'] : ['where', 'med', 'come', 'bed']; Snd.voice(v[Math.random() * v.length | 0], [gv.x, gv.z, 1.6, 2.6], 1.5, .92 + Math.random() * .12); talkT = chase ? 7 + Math.random() * 4 : 26 + Math.random() * 20; }
- if (fake.visible) { fk.t -= dt; const d = Math.hypot(fake.position.x - me.x, fake.position.z - me.z); if (d < 3 || fk.t < 0) { fake.visible = false; if (d < 3) { blackout = 1.1; Snd.sting(); Snd.whisper([me.x, me.z, 1.6, 2]); } } }
+ if (fake.visible) { fk.t -= dt; const d = Math.hypot(fake.position.x - me.x, fake.position.z - me.z); if (d < 8) { if (!fk.c) Snd.play('snap', [fake.position.x, fake.position.z, 1.6, 3], 1.4, .6); fk.c = (fk.c || 0) + dt; } fake.walk(t, 0); if (fk.c) fake.crane(ease(0, 2.4, fk.c), t); if (d < 3 || fk.t < 0) { fake.visible = false; if (d < 3) { blackout = 1.1; Snd.sting(); Snd.whisper([me.x, me.z, 1.6, 2]); } } }
   dealTick(w);
   // ใช้ของ
   cur = down || out || me.scare > 0 || padOpen || reading() ? null : pick(); me.hold = cur?.hold && useHeld ? cur.hold : ''; { const id = down ? myId : cur?.hold?.[0] === 'R' ? cur.hold.slice(1) : '', v = id ? num(w.dn[id], 0, 1) : 0, by = down && w.rv[myId] && P.find(p => p.id === w.rv[myId]), on = !!id && (down || me.hold) && me.scare <= 0; $('revive').hidden = !on; if (on) { $('rvt').textContent = down ? by ? `${by.nm} กำลังชุบคุณ ${Math.round(v * 100)}%` : 'คุณล้มอยู่ รอเพื่อนมาชุบ' : `กำลังชุบ ${P.find(p => p.id === id)?.nm || ''} ${Math.round(v * 100)}%`; $('rvb').style.width = v * 100 + '%'; } if (on && cur) cur.quiet = 1; }
