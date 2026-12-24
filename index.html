@@ -2329,65 +2329,190 @@ const Snd = {
 
 </script>
 <script>
-// โหมดเปิดนอก claude.ai: ต่อกันตรงๆ ด้วย WebRTC ใครก็สร้างห้องได้ ไม่ต้องมีบัญชี
-// คนสร้างห้องเป็นศูนย์กลางส่งต่อข้อมูล ถ้าหลุด คนที่เหลือจะรับช่วงรหัสห้องเดิม
+// โหมดเปิดนอก claude.ai: ใครก็สร้างห้องได้ ไม่ต้องมีบัญชี
+// ทางหลัก: ต่อกันตรงๆ ด้วย WebRTC คนสร้างห้องเป็นศูนย์กลาง ถ้าหลุด คนที่เหลือรับช่วงรหัสห้องเดิม
+// ทางสำรอง: ถ้าเน็ตบล็อกการต่อตรง (เจอบ่อยกับเน็ตมือถือ) ส่งผ่านเซิร์ฟเวอร์ส่งต่อสาธารณะแทน
 // เลขรุ่นอยู่ในชื่อห้อง ไฟล์คนละรุ่นสร้างแมพไม่ตรงกัน จึงต้องไม่เจอกัน
-const P2P_VER = 17, P2P_MAX = 6, P2P_OPT = () => ({ debug: 0, ...(window.WENDEUK_PEER || {}) });
+const P2P_VER = 18, P2P_MAX = 6, P2P_OPT = () => ({ debug: 0, ...(window.WENDEUK_PEER || {}) });
+const RELAYS = () => window.WENDEUK_RELAY || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const p2pErr = code => Object.assign(new Error(code), { code });
+const ridOf = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => (b % 36).toString(36)).join('');
+const PAGE_ID = ridOf(9) + 'p', okId = v => typeof v === 'string' && /^[a-z0-9]{6,20}$/.test(v), isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+// ---------- ชีพจร: เดินใน Worker แท็บที่ซ่อนอยู่จึงไม่ถูกหน่วง ----------
+// T นับเฉพาะเวลาที่เครื่องนี้ตื่นอยู่ ช่วงที่หน้าค้างตอนสร้างแมพจะไม่ถูกนับว่าเพื่อนหายไป
+const Pulse = {
+  T: 0, last: performance.now(), fs: new Set(),
+  beat() { const n = performance.now(), d = n - this.last; if (d < 40) return; this.last = n; this.T += Math.min(d, 400); for (const f of [...this.fs]) try { f(this.T); } catch (e) { console.error(e); } },
+  start() { if (this.on) return; this.on = true; setInterval(() => this.beat(), 200); try { const u = URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),66)'], { type: 'text/javascript' })); new Worker(u).onmessage = () => this.beat(); } catch { } },
+};
+// ข้อความเดียวส่งได้ไม่เกินราว 16 KB จึงแบ่งรายชื่อเป็นก้อนเล็ก (เดิมส่งก้อนเดียว พอคนเยอะข้อความเกินแล้วหลุด)
+const enc8 = new TextEncoder(), sizeOf = v => enc8.encode(JSON.stringify(v)).length;
+function packs(L, cap = 11000) { const o = []; let c = [], n = 0; for (const e of L) { const k = sizeOf(e) + 1; if (k > cap) continue; if (n + k > cap) { o.push(c); c = []; n = 0; } c.push(e); n += k; } if (c.length) o.push(c); return o; }
+// ---------- เซิร์ฟเวอร์ส่งต่อ (MQTT 3.1.1 ผ่าน WebSocket ใช้เฉพาะ QoS 0) ----------
+const RROOT = 'wendeuk/th' + P2P_VER + '/';
+class RelayLink {
+  constructor(url, hub) { this.url = url; this.hub = hub; this.up = false; this.wait = 1000; this.dial(); }
+  dial() {
+    let ws; this.up = false; try { ws = new WebSocket(this.url, 'mqtt'); } catch { return; } this.ws = ws; ws.binaryType = 'arraybuffer'; this.buf = new Uint8Array(0); this.seen = this.sent = Pulse.T; this.t0 = Pulse.T;
+    ws.onopen = () => { const id = this.s16('wd' + ridOf(14)), wt = this.s16(RROOT + 'bye'), wm = this.s16(JSON.stringify({ id: PAGE_ID })); this.pkt(0x10, [...this.s16('MQTT'), 4, 2 | 4, 0, 40, ...id, ...wt, ...wm]); };
+    ws.onmessage = e => { if (this.ws === ws) this.feed(new Uint8Array(e.data)); };
+    ws.onclose = () => { if (this.ws !== ws) return; const was = this.up; this.up = false; this.ws = null; if (was) { this.wait = 1000; this.hub.drop(this); } setTimeout(() => this.dial(), this.wait * (.7 + Math.random() * .6)); this.wait = Math.min(30000, this.wait * 2); };
+  }
+  s16(s) { const b = enc8.encode(s); return [b.length >> 8, b.length & 255, ...b]; }
+  pkt(h, body) { let n = body.length; const L = []; do { let b = n % 128; n = n / 128 | 0; if (n) b |= 128; L.push(b); } while (n); const o = new Uint8Array(1 + L.length + body.length); o[0] = h; o.set(L, 1); o.set(body, 1 + L.length); this.sent = Pulse.T; if (this.ws?.readyState === 1) this.ws.send(o); }
+  sub(t) { if (this.up) this.pkt(0x82, [...this.mid(), ...this.s16(t), 0]); }
+  mid() { const n = this.pid = (this.pid || 0) % 65000 + 1; return [n >> 8, n & 255]; }
+  unsub(t) { if (this.up) this.pkt(0xa2, [...this.mid(), ...this.s16(t)]); }
+  pub(t, s) { if (!this.up || this.ws.bufferedAmount > 200000) return false; const a = this.s16(t), b = enc8.encode(s), o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); this.pkt(0x30, o); return true; }
+  feed(d) {
+    this.seen = Pulse.T; if (this.buf.length) { const q = new Uint8Array(this.buf.length + d.length); q.set(this.buf); q.set(d, this.buf.length); d = q; } let i = 0;
+    while (d.length - i >= 2) {
+      let n = 0, m = 1, k = i + 1, b; do { if (k >= d.length) { this.buf = d.slice(i); return; } b = d[k++]; n += (b & 127) * m; m *= 128; } while (b & 128 && m < 3e8); if (d.length < k + n) break;
+      const ty = d[i] >> 4; if (ty === 2) { if (d[k + 1] === 0) { this.up = true; this.wait = 1000; this.hub.ready(this); } else this.ws.close(); } else if (ty === 3 && n >= 2 && n < 60000) { const tl = d[k] << 8 | d[k + 1], p0 = k + 2 + tl + (d[i] >> 1 & 3 ? 2 : 0); let v; try { v = JSON.parse(new TextDecoder().decode(d.subarray(p0, k + n))); } catch { } if (isObj(v)) this.hub.got(new TextDecoder().decode(d.subarray(k + 2, k + 2 + tl)), v, this); }
+      i = k + n;
+    }
+    this.buf = d.slice(i);
+  }
+  tick(T) { if (!this.ws) return; if (!this.up) { if (T - this.t0 > 12000) this.ws.close(); return; } if (T - this.sent > 15000 || T - this.seen > 20000 && T - (this.pg || 0) > 5000) { this.pg = T; this.pkt(0xc0, []); } if (T - this.seen > 45000) { const w = this.ws; w.close(); w.onclose?.(); } }
+}
+const Relay = {
+  links: [], fs: new Map(), onup: new Set(),
+  start() { if (this.links.length || !('WebSocket' in window)) return; this.links = RELAYS().map(u => new RelayLink(u, this)); Pulse.fs.add(T => { for (const l of this.links) l.tick(T); }); this.on(RROOT + 'bye', () => { }); },
+  get up() { return this.links.some(l => l.up); },
+  on(t, f) { let s = this.fs.get(t); if (!s) { this.fs.set(t, s = new Set()); for (const l of this.links) l.sub(t); } s.add(f); return () => { s.delete(f); if (!s.size && this.fs.get(t) === s) { this.fs.delete(t); for (const l of this.links) l.unsub(t); } }; },
+  ready(l) { for (const t of this.fs.keys()) l.sub(t); for (const f of this.onup) f(l); },
+  got(t, m, l) { for (const f of [...(this.fs.get(t) || [])]) try { f(m, l); } catch (e) { console.error(e); } },
+  drop(l) { for (const f of [...(this.fs.get(RROOT + 'bye') || [])]) f({ link: 1 }, l); },
+  pub(t, m, l) { const s = JSON.stringify(m); let ok = false; for (const q of l ? [l] : this.links) ok = q.pub(t, s) || ok; return ok; },
+};
+// สายที่วิ่งผ่านเซิร์ฟเวอร์ส่งต่อ หน้าตาเหมือนสายตรงของ PeerJS เพื่อให้โค้ดห้องใช้ร่วมกันได้
+class RelayConn {
+  constructor(topic, link, wrap) { this.relay = true; this.open = true; this.topic = topic; this.link = link; this.wrap = wrap; this.h = {}; }
+  on(k, f) { (this.h[k] ||= []).push(f); } emit(k, v) { for (const f of this.h[k] || []) f(v); }
+  send(m) { if (this.open) Relay.pub(this.topic, this.wrap ? { cid: this.wrap, m } : m, this.link); }
+  close(quiet) { if (!this.open) return; if (!quiet) this.send({ end: 1 }); this.open = false; this.off?.(); this.emit('close'); }
+}
 class PeerRoom {
-  constructor(name, max = P2P_MAX) { this.name = name; this.max = max; this.hubId = 'wendeuk-th' + P2P_VER + '-' + name; this.id = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => (b % 36).toString(36)).join('') + 'p'; this.me = {}; this.o = new Map(); this.conns = new Map(); this.hub = false; this.dead = false; this.up = null; addEventListener('pagehide', () => this.leave()); }
-  open(id) { return new Promise((ok, no) => { const p = new Peer(id, P2P_OPT()), t = setTimeout(() => { p.destroy(); no(p2pErr('timeout')); }, 12000); p.on('open', () => { clearTimeout(t); ok(p); }); p.on('error', e => { clearTimeout(t); if (!p.open) { p.destroy(); no(p2pErr(e.type === 'unavailable-id' ? 'taken' : 'broker')); } }); p.on('disconnected', () => setTimeout(() => { if (!this.dead && !p.destroyed && p.disconnected) p.reconnect(); }, 2000)); }); }
-  async create() { const p = await this.open(this.hubId); if (this.dead) return p.destroy(); this.peer?.destroy(); this.peer = p; this.hub = true; this.up = null; p.on('connection', c => this.accept(c)); }
+  constructor(name, max = P2P_MAX) { this.name = name; this.max = max; this.hubId = 'wendeuk-th' + P2P_VER + '-' + name; this.rt = RROOT + 'r/' + name + '/'; this.id = PAGE_ID; this.me = {}; this.o = new Map(); this.conns = new Map(); this.rc = new Map(); this.hub = false; this.dead = false; this.up = null; this.dirty = new Set(); this.offs = []; this.n = 0; this.beat = 0; this.t1 = this.t2 = Pulse.T; Pulse.start(); this.pf = T => this.tick(T); Pulse.fs.add(this.pf); this.ph = () => this.leave(); addEventListener('pagehide', this.ph); }
+  open(id) { return new Promise((ok, no) => { let p; try { p = new Peer(id, P2P_OPT()); } catch { return no(p2pErr('broker')); } const t = setTimeout(() => { p.destroy(); no(p2pErr('timeout')); }, 9000); p.on('open', () => { clearTimeout(t); ok(p); }); p.on('error', e => { if (!p.open && !p.wdOk) { clearTimeout(t); p.destroy(); no(p2pErr(e.type === 'unavailable-id' ? 'taken' : 'broker')); } }); p.on('open', () => { p.wdOk = true; }); p.on('disconnected', () => setTimeout(() => { if (!this.dead && this.peer === p && !p.destroyed && p.disconnected) try { p.reconnect(); } catch { } }, 2000)); }); }
+  // ---------- ศูนย์กลาง ----------
+  async create(relayOnly) {
+    let p = null; if (!relayOnly) try { p = await this.open(this.hubId); } catch (e) { if (e.code === 'taken' || !Relay.up || this.name === 'r-lobby') throw e; } if (this.dead) { p?.destroy(); throw p2pErr('left'); }
+    if (this.up) { p?.destroy(); return; } this.setPeer(p); this.hub = true; for (const f of this.offs.splice(0)) f(); this.rc.clear(); if (this.name === 'r-lobby') return;
+    this.offs.push(Relay.on(this.rt + 'h', (m, l) => this.relayIn(m, l)), Relay.on(this.rt + 'a', m => { if (this.hub && okId(m.hub) && m.hub !== this.id && !m.end && (m.pk && !this.pk() || !!m.pk === this.pk() && m.hub < this.id)) this.demote(); }), Relay.on(RROOT + 'bye', (m, l) => { for (const c of [...this.rc.values()]) if (c.link === l && (m.link || c.who === m.id)) c.close(true); }));
+  }
+  pk() { return !!this.peer && !this.peer.destroyed && this.peer.open; }
+  setPeer(p) { if (this.peer && this.peer !== p) { const q = this.peer; this.peer = null; q.destroy(); } this.peer = p; this.reT = Pulse.T; if (p) p.on('connection', c => this.hub ? this.accept(c) : c.close()); }
+  // มีศูนย์กลางซ้อนกันสองคน คนที่แพ้ยุบตัวเองแล้วกลับเข้าไปเป็นลูกห้อง
+  demote() { this.hub = false; for (const c of this.conns.values()) c.close(); this.conns.clear(); for (const f of this.offs.splice(0)) f(); this.setPeer(null); this.heal(true); }
+  relayIn(m, l) {
+    if (!okId(m.cid) || !isObj(m.m)) return; let c = this.rc.get(m.cid);
+    if (!c) { if (!okId(m.m.hi) || this.rc.size > 40) return; c = new RelayConn(this.rt + 'c/' + m.cid, l); c.who = m.m.hi; c.t = Pulse.T; c.off = () => this.rc.delete(m.cid); this.rc.set(m.cid, c); this.accept(c); }
+    if (c.link !== l) return; if (m.m.end) c.close(true); else c.emit('data', m.m);
+  }
+  hello(c) { const L = packs([[this.id, this.me], ...[...this.o].map(([k, v]) => [k, v.p])]); c.send({ ok: 1, hub: this.id, k: L.length }); for (const b of L) c.send({ b }); }
   accept(c) {
     let id = null; c.on('data', m => {
-      if (!m || typeof m !== 'object') return;
-      if (!id) { if (typeof m.hi !== 'string' || !/^[a-z0-9]{6,20}$/.test(m.hi) || m.hi === this.id) return c.close(); if (this.conns.size >= this.max - 1 && !this.conns.has(m.hi)) { c.send({ full: 1 }); setTimeout(() => c.close(), 500); return; } id = m.hi; this.conns.set(id, c); c.send({ ok: 1, a: [[this.id, this.me], ...[...this.o].map(([k, v]) => [k, v.p])] }); }
-      if (m.p && typeof m.p === 'object') { this.o.set(id, { p: m.p, t: Date.now() }); this.cast({ id, p: m.p }, id); }
+      if (!isObj(m)) return;
+      if (!id || m.hi) {
+        if (!okId(m.hi) || m.hi === this.id || id && m.hi !== id) return c.close(); const old = this.conns.get(m.hi); if (old && old !== c && old.open && old.j === m.j) return; // สายที่สองของการเข้าห้องครั้งเดียวกัน ไม่ต้องรับซ้ำ
+        c.j = m.j;
+        if (!old && this.conns.size >= this.max - 1) { c.send({ full: 1 }); setTimeout(() => c.close(), 500); return; }
+        id = m.hi; this.conns.set(id, c); if (old && old !== c) old.close(); this.hello(c);
+      }
+      if (this.conns.get(id) !== c) return; const v = this.o.get(id); if (v) v.t = Pulse.T; if (isObj(m.p)) { this.o.set(id, { p: m.p, t: Pulse.T }); this.dirty.add(id); }
     });
-    const bye = () => { if (id && this.conns.get(id) === c) { this.conns.delete(id); this.o.delete(id); this.cast({ id, bye: 1 }); } }; c.on('close', bye); c.on('error', bye);
+    const bye = () => { if (id && this.conns.get(id) === c) { this.conns.delete(id); this.o.delete(id); this.dirty.delete(id); this.cast({ gone: id }); } }; c.on('close', bye); c.on('error', e => { if (e?.type === 'message-too-big') return; bye(); });
   }
-  cast(m, not) { for (const [k, c] of this.conns) if (k !== not && c.open && (c.dataChannel?.bufferedAmount || 0) < 200000) c.send(m); }
-  join() {
-    return this.open(this.id + '-' + Math.random().toString(36).slice(2, 7)).then(p => new Promise((ok, no) => {
-      if (this.dead) { p.destroy(); return no(p2pErr('left')); } let hub = null, done = false; const fail = e => { if (done) return; done = true; clearTimeout(t); p.destroy(); no(p2pErr(e)); }, t = setTimeout(() => fail('blocked'), 12000);
-      p.on('error', e => fail(e.type === 'peer-unavailable' ? 'not_found' : 'blocked')); const c = p.connect(this.hubId, { reliable: true, serialization: 'json' });
-      c.on('open', () => c.send({ hi: this.id, p: this.me }));
-      c.on('data', m => {
-        if (!m || typeof m !== 'object') return; if (m.full) return fail('full');
-        if (m.ok) { const now = Date.now(), ids = new Set(); for (const [k, v] of Array.isArray(m.a) ? m.a : []) if (typeof k === 'string' && k !== this.id && v) { this.o.set(k, { p: v, t: now }); ids.add(k); } hub = m.a?.[0]?.[0]; this.peer?.destroy(); this.peer = p; this.up = c; this.hub = false; done = true; clearTimeout(t); this.beat = now; return ok(); }
-        if (typeof m.id !== 'string' || m.id === this.id) return; this.beat = Date.now(); if (m.bye) this.o.delete(m.id); else if (m.p) this.o.set(m.id, { p: m.p, t: Date.now() });
-      });
-      const lost = () => { if (!done) return fail('blocked'); if (this.up !== c || this.dead) return; this.up = null; this.o.delete(hub); this.heal(); }; c.on('close', lost); c.on('error', lost); this.lost = lost;
+  cast(m) { let r = false; for (const c of this.conns.values()) if (c.relay) r = true; else if (c.open && (c.dataChannel?.bufferedAmount || 0) < 200000) c.send(m); if (r) Relay.pub(this.rt + 'a', { hub: this.id, pk: this.pk(), ...m }); }
+  // ---------- ลูกห้อง ----------
+  greet(c, got, lose) { // ใช้ได้ทั้งสายตรงและสายส่งต่อ
+    let done = false; c.on('data', m => {
+      if (!isObj(m) || this.dead) return; if (m.full) return lose('full');
+      if (m.ok && okId(m.hub)) { if (!done) { done = true; got(m.hub); } this.beat = Pulse.T; return; } if (this.up !== c) return;
+      this.beat = Pulse.T; for (const e of Array.isArray(m.b) ? m.b : []) if (Array.isArray(e) && okId(e[0]) && e[0] !== this.id && isObj(e[1])) this.o.set(e[0], { p: e[1], t: Pulse.T });
+      if (typeof m.gone === 'string') this.o.delete(m.gone); if (Array.isArray(m.ids)) for (const k of [...this.o.keys()]) if (!m.ids.includes(k)) this.o.delete(k);
+    });
+  }
+  take(c, hub, p) { this.o = new Map([...this.o].filter(([k]) => k === hub)); this.setPeer(p); this.up = c; this.hub = false; this.hubWho = hub; this.beat = Pulse.T; const lost = () => { if (this.up !== c || this.dead) return; this.up = null; this.o.delete(hub); this.heal(); }; c.on('close', lost); c.on('error', e => { if (e?.type !== 'message-too-big') lost(); }); this.lost = lost; this.send(); }
+  direct(ctl) { // สายตรง
+    return this.open(this.id + '-' + ridOf(5)).then(p => new Promise((ok, no) => {
+      const fail = e => { clearTimeout(t); p.destroy(); no(p2pErr(e)); }, t = setTimeout(() => fail('blocked'), 12000); if (ctl.stop) return fail('left');
+      p.on('error', e => { if (e.type === 'peer-unavailable') fail('not_found'); else if (!p.open && !ctl.stop) fail('blocked'); }); const c = p.connect(this.hubId, { reliable: true, serialization: 'json' }); if (!c) return fail('blocked');
+      c.on('open', () => c.send({ hi: this.id, j: ctl.j, p: this.me })); this.greet(c, hub => { clearTimeout(t); ok({ c, hub, p }); }, fail); c.on('close', () => fail2('blocked')); const fail2 = e => { if (this.up !== c) fail(e); };
     }));
   }
-  async heal() { // ศูนย์กลางหลุด: คนที่ลำดับแรกสุดรับช่วง ที่เหลือต่อกลับเข้ามา
+  async viaRelay(ctl, wait = 7000) { // ผ่านเซิร์ฟเวอร์ส่งต่อ
+    for (const t = Pulse.T; !Relay.up && Pulse.T - t < 6000 && !ctl.stop;) await new Promise(r => setTimeout(r, 150)); if (ctl.stop) throw p2pErr('left'); if (!Relay.up) throw p2pErr('broker');
+    return new Promise((ok, no) => {
+      const cid = ridOf(12), c = new RelayConn(this.rt + 'h', null, cid), offs = [Relay.on(this.rt + 'c/' + cid, (m, l) => { if (!c.open || c.link && c.link !== l) return; if (m.ok) c.link = l; if (m.end) c.close(true); else c.emit('data', m); }), Relay.on(this.rt + 'a', (m, l) => { if (c.link !== l || m.hub !== c.hubWho) return; if (m.end) c.close(true); else c.emit('data', m); }), Relay.on(RROOT + 'bye', (m, l) => { if (c.link === l && (m.link || m.id === c.hubWho)) c.close(true); })];
+      c.off = () => { for (const f of offs) f(); }; const hi = () => c.send({ hi: this.id, j: ctl.j, p: this.me }), iv = setInterval(hi, 1200), end = () => { clearInterval(iv); clearTimeout(t); }, fail = e => { end(); c.close(); no(p2pErr(e)); }, t = setTimeout(() => fail('not_found'), wait);
+      this.greet(c, hub => { c.hubWho = hub; end(); ok({ c, hub, p: null }); }, fail); setTimeout(hi, 120);
+    });
+  }
+  async join() {
+    const ctl = { stop: false, j: ridOf(8) }; let hold; const errs = {};
+    const need = new Promise(r => { hold = r; }), a = this.direct(ctl).catch(e => { errs.a = e.code; hold(); throw e; }), b = this.name === 'r-lobby' ? a : Promise.race([need, new Promise(r => setTimeout(r, 3500))]).then(() => this.viaRelay(ctl, errs.a === 'not_found' ? 3500 : 7000)).catch(e => { errs.b = e.code; if (e.code === 'full') ctl.full = true; throw e; });
+    let w; try { w = await Promise.any([a, b]); } catch { throw p2pErr([errs.a, errs.b].includes('full') ? 'full' : errs.a || 'blocked'); }
+    ctl.stop = true; const drop = q => q.then(v => { if (v.c !== w.c) { v.c.close(); v.p?.destroy(); } }, () => { }); drop(a); drop(b); if (this.dead) { w.c.close(); w.p?.destroy(); throw p2pErr('left'); }
+    // สายที่ชนะต้องไม่ถูกปิดตาม จึงปิดเฉพาะสายอีกเส้น
+    this.take(w.c, w.hub, w.p);
+  }
+  async heal(late) { // ศูนย์กลางหลุด: คนที่ลำดับแรกสุดรับช่วง ที่เหลือต่อกลับเข้ามา ลองไปเรื่อยๆ จนกว่าจะออกจากห้อง
     if (this.healing) return; this.healing = true;
-    for (let n = 0; n < 12 && !this.dead && !this.hub && !this.up; n++) {
-      const rank = [this.id, ...this.o.keys()].sort().indexOf(this.id); await new Promise(r => setTimeout(r, n ? 1200 : 200 + rank * 1500)); if (this.dead) break;
-      try { if (rank === 0 || n > 3) await this.create(); else await this.join(); } catch (e) { if (this.dead) break; try { if (e.code === 'taken') await this.join(); } catch { } }
+    for (let n = late ? 1 : 0; !this.dead && !this.hub && !this.up; n++) {
+      const rank = [this.id, ...this.o.keys()].sort().indexOf(this.id); await new Promise(r => setTimeout(r, n ? Math.min(6000, 900 + n * 200) : 200 + rank * 1500)); if (this.dead) break;
+      try { if (!late && rank === 0 || n > 3) await this.create(); else await this.join(); } catch (e) { if (this.dead) break; try { if (e.code === 'taken') await this.join(); } catch { if (n > 1 && rank === 0 && Relay.up && this.name !== 'r-lobby' && !this.up) await this.create(true).catch(() => { }); } }
     }
     this.healing = false;
   }
-  send() { const m = { id: this.id, p: this.me }; if (this.hub) this.cast(m); else if (this.up?.open && (this.up.dataChannel?.bufferedAmount || 0) < 200000) this.up.send({ p: this.me }); }
-  async presence(patch) { const n = { ...this.me }; for (const k in patch) if (patch[k] === null) delete n[k]; else n[k] = patch[k]; this.me = JSON.parse(JSON.stringify(n)); this.send(); }
-  peers() {
-    const now = Date.now(); if (this.up && now - this.beat > 9000) { this.beat = now; const c = this.up; this.lost?.(); c.close(); }
-    for (const [k, v] of this.o) if (now - v.t > 15000) { this.o.delete(k); const c = this.conns.get(k); this.conns.delete(k); c?.close(); if (this.hub) this.cast({ id: k, bye: 1 }); }
-    return [{ peer: this.id, sameTab: true, kind: 'viewer', presence: this.me }, ...[...this.o].map(([k, v]) => ({ peer: k, sameTab: false, kind: 'viewer', presence: v.p }))];
+  send() { this.dirty.add(this.id); }
+  tick(T) { // ส่งเฉพาะที่เปลี่ยน รวมเป็นก้อนเดียว ไม่ส่งทีละคน
+    if (this.dead) return; this.n++; const lob = this.name === 'r-lobby';
+    if (this.hub) {
+      const anyR = [...this.conns.values()].some(c => c.relay); if (this.dirty.size && (!anyR || this.n % 2 === 0)) { const L = [...this.dirty].map(k => [k, k === this.id ? this.me : this.o.get(k)?.p]).filter(e => e[1]); this.dirty.clear(); if (this.conns.size) for (const b of packs(L)) this.cast({ b }); }
+      if (T - this.t1 > 1500) { this.t1 = T; this.cast({ ids: [this.id, ...this.o.keys()] }); if (!anyR && !lob) Relay.pub(this.rt + 'a', { hub: this.id, pk: this.pk() }); }
+      if (T - this.t2 > (lob ? 15000 : 3000)) { this.t2 = T; this.dirty.add(this.id); for (const k of this.o.keys()) this.dirty.add(k); }
+      for (const [k, v] of this.o) if (T - v.t > 30000) { const c = this.conns.get(k); this.o.delete(k); this.conns.delete(k); this.cast({ gone: k }); c?.close(); }
+      if (this.n % 60 === 0) for (const c of [...this.rc.values()]) if (T - c.t > 25000 && ![...this.conns.values()].includes(c)) c.close(true);
+      if (!lob && !this.pk() && T - this.reT > 15000 && (!this.peer || this.peer.destroyed)) { this.reT = T; this.open(this.hubId).then(p => { if (this.dead || !this.hub || this.pk()) p.destroy(); else this.setPeer(p); }).catch(() => { }); }
+    } else if (this.up) {
+      const c = this.up; if (!c.open) return; if (this.dirty.size && (!c.relay || this.n % 2 === 0) && (c.dataChannel?.bufferedAmount || 0) < 200000) { this.dirty.clear(); this.t1 = T; c.send({ p: this.me }); } else if (T - this.t1 > 1500) { this.t1 = T; c.send({ i: 1 }); }
+      if (T - this.beat > 20000) { this.beat = T; const f = this.lost; f?.(); c.close(); }
+    }
   }
+  async presence(patch) { const n = { ...this.me }; for (const k in patch) if (patch[k] === null) delete n[k]; else n[k] = patch[k]; this.me = JSON.parse(JSON.stringify(n)); this.send(); }
+  peers() { return [{ peer: this.id, sameTab: true, kind: 'viewer', presence: this.me }, ...[...this.o].map(([k, v]) => ({ peer: k, sameTab: false, kind: 'viewer', presence: v.p }))]; }
   connected() { return this.hub || !!this.up?.open; }
-  async leave() { this.dead = true; for (const c of this.conns.values()) c.close(); this.up?.close(); this.peer?.destroy(); }
+  async leave() { if (this.dead) return; this.dead = true; Pulse.fs.delete(this.pf); removeEventListener('pagehide', this.ph); if (this.hub) Relay.pub(this.rt + 'a', { hub: this.id, end: 1 }); for (const c of [...this.conns.values()]) c.relay ? c.close(true) : c.close(); this.up?.close(); for (const f of this.offs.splice(0)) f(); const p = this.peer; if (p) setTimeout(() => p.destroy(), 0); }
 }
-// ล็อบบี้กลาง: ทุกคนที่เปิดเกมรุ่นนี้ต่อเข้าจุดเดียวกัน เพื่อดูว่ามีห้องไหนรออยู่ ถ้าต่อไม่ได้ยังใช้รหัสห้องได้
+// ล็อบบี้: ทุกคนที่เปิดเกมรุ่นนี้บอกกันว่ามีห้องไหนรออยู่ ประกาศพร้อมกันสองทาง ทางไหนใช้ได้ก็เห็นห้อง
 const P2PLobby = {
-  r: null, me: {}, wait: null, peers() { return this.r?.connected() ? this.r.peers() : []; },
-  async presence(p) { this.me = { ...this.me, ...p }; await this.r?.presence(p); },
-  open() { return this.wait ||= (async () => { for (let n = 0; n < 4; n++) { const r = new PeerRoom('r-lobby', 60); try { try { await r.join(); } catch (e) { if (e.code !== 'not_found') throw e; await r.create(); } this.r = r; await r.presence(this.me); setInterval(() => { r.presence({}); r.peers(); }, 3000); return; } catch { await r.leave(); await new Promise(q => setTimeout(q, 600 + Math.random() * 900)); } } this.wait = null; })(); },
-  ready() { return Promise.race([this.open(), new Promise(q => setTimeout(q, 6000))]); },
-  async join(name, creating) { const r = new PeerRoom(name); try { creating ? await r.create() : await r.join(); } catch (e) { r.leave(); throw e; } return r; },
+  r: null, me: {}, sb: null, v: 0, seen: new Map(), go: false, t: 0, ts: 0,
+  peers() {
+    const m = new Map(); if (this.r?.connected()) for (const p of this.r.peers()) if (!p.sameTab) m.set(p.peer, p.presence);
+    for (const [k, e] of this.seen) { const q = m.get(k); if (!q || num(e.p.v, 0, 1e9) >= num(q.v, 0, 1e9)) m.set(k, { ...e.p, sb: e.sb || q?.sb }); }
+    return [{ peer: PAGE_ID, sameTab: true, kind: 'viewer', presence: this.me }, ...[...m].map(([peer, presence]) => ({ peer, sameTab: false, kind: 'viewer', presence }))];
+  },
+  async presence(p) { const n = { ...this.me, ...p }; for (const k in n) if (n[k] === null) delete n[k]; n.v = ++this.v; this.me = n; this.tell(); if (this.r) { this.r.me = {}; await this.r.presence(n); } },
+  tell(full) { const { sb, ...p } = this.me; this.t = Pulse.T; Relay.pub(RROOT + 'lobby', full ? { id: PAGE_ID, p, sb } : { id: PAGE_ID, p }); },
+  open() {
+    if (this.go) return; this.go = true; Pulse.start(); Relay.start();
+    Relay.on(RROOT + 'lobby', m => { if (!okId(m.id) || m.id === PAGE_ID) return; if (m.ask) { setTimeout(() => this.tell(true), Math.random() * 500); return; } if (!isObj(m.p) || this.seen.size > 300 && !this.seen.has(m.id)) return; this.seen.set(m.id, { p: m.p, sb: Array.isArray(m.sb) ? m.sb : this.seen.get(m.id)?.sb, t: Pulse.T }); });
+    Relay.on(RROOT + 'bye', m => { if (m.id) this.seen.delete(m.id); });
+    Relay.onup.add(l => { Relay.pub(RROOT + 'lobby', { id: PAGE_ID, ask: 1 }, l); this.tell(true); this.upT ||= Pulse.T; });
+    Pulse.fs.add(T => { if (T - this.t > 3000) { const f = T - this.ts > 30000; if (f) this.ts = T; this.tell(f); } for (const [k, e] of this.seen) if (T - e.t > 14000) this.seen.delete(k); });
+    addEventListener('pagehide', () => Relay.pub(RROOT + 'bye', { id: PAGE_ID }));
+    (async () => { for (let n = 0; ; n++) { const r = new PeerRoom('r-lobby', 40); try { try { await r.join(); } catch (e) { if (e.code !== 'not_found') throw e; await r.create(); } this.r = r; this.rT = Pulse.T; await r.presence(this.me); return; } catch { await r.leave(); await new Promise(q => setTimeout(q, Math.min(30000, 700 * 1.7 ** n) * (.7 + Math.random() * .6))); } } })();
+  },
+  // พร้อมเมื่อได้ยินรายชื่อห้องแล้วทางใดทางหนึ่ง และให้เวลาอีกทางหนึ่งด้วย
+  async ready() { const t = performance.now(); for (;;) { const d = performance.now() - t, a = this.r?.connected(), b = this.upT && Pulse.T - this.upT > 900; if (a && b || (a || b) && d > 2500 || d > 8000) return; await new Promise(q => setTimeout(q, 100)); } },
+  async join(name, creating) {
+    for (let n = 0; ; n++) { const r = new PeerRoom(name); try { creating ? await r.create() : await r.join(); return r; } catch (e) { r.leave(); if (n || creating || !['not_found', 'blocked', 'timeout'].includes(e.code)) throw e; await new Promise(q => setTimeout(q, 1200)); } }
+  },
 };
 // เปิดเป็นเว็บ: ถามรุ่นล่าสุดเป็นระยะ ถ้ามีรุ่นใหม่ให้โหลดหน้าใหม่เอง แต่รอจนอยู่หน้าเมนู ไม่ตัดเกมที่กำลังเล่น
-const BUILD = 'dbbeec13c895';
+const BUILD = '7fe20f121242';
 if (/^https?:$/.test(location.protocol)) {
   let next = null, last = -1e9; { const u = new URL(location.href); if (u.searchParams.has('v')) { u.searchParams.delete('v'); history.replaceState(null, '', u); } }
   const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
@@ -3656,7 +3781,7 @@ function say(s) { s = s.trim(); if (!s) return; R?.presence({ ch: { n: ++chatN, 
 
 // ---------- ห้อง ----------
 const nick = () => str($('nick').value.trim(), 14) || 'ผู้มาเยือน';
-let joining = false;
+let joining = false, joinErr = '';
 function netUi(msg) {
   $('quick').disabled = $('make').disabled = $('join').disabled = !Net.lobby || joining; $('quick').hidden = $('withcode').hidden = Net.state === 'off'; $('solo').className = Net.state === 'off' ? 'go' : '';
   $('net').textContent = msg || { on: 'ให้ทุกคนกด "เล่นกับเพื่อน" จะเข้าห้องเดียวกันเอง', p2p: 'ให้ทุกคนกด "เล่นกับเพื่อน" จะเข้าห้องเดียวกันเอง', tabs: 'โหมดทดสอบ เล่นหลายคนได้เฉพาะแท็บในเบราว์เซอร์นี้', off: 'เล่นกับเพื่อนบนลิงก์นี้ต้องล็อกอิน Claude และให้เจ้าของเกมกดแชร์แล้วเชิญคุณก่อน ถ้าไม่มีบัญชี ให้ขอไฟล์เกมจากเจ้าของ ตอนนี้เล่นคนเดียวได้เลย', wait: 'กำลังเชื่อมต่อโหมดหลายคน…' }[Net.state];
@@ -3664,36 +3789,39 @@ function netUi(msg) {
 // ห้องที่เปิดอยู่ จากทุกคนที่เปิดเกมค้างไว้
 function openRooms() { const rm = {}; if (Net.lobby) for (const p of Net.lobby.peers()) { const q = p.presence || {}, c = str(q.rm, 4); if (!/^[A-Z]{4}$/.test(c) || p.sameTab) continue; const o = rm[c] ||= { c, n: [], t: Infinity, pl: 0 }; o.n.push(str(q.nm, 14)); o.t = Math.min(o.t, num(q.t, 0, 1e14, 1e14)); o.pl ||= q.pl ? 1 : 0; } return Object.values(rm).sort((a, b) => a.pl - b.pl || a.t - b.t || (a.c < b.c ? -1 : 1)); }
 const newCode = () => [0, 0, 0, 0].map(() => ABC[Math.random() * ABC.length | 0]).join('');
-let plSent = 0, quickT = 0, tried = new Set(), roomT = 0, finding = false;
-const waiting = () => openRooms().find(r => !r.pl && r.n.length < 6 && !tried.has(r.c));
+let plSent = 0, quickT = 0, tried = new Set(), roomT = 0, finding = false, oldCodes = [];
+const waiting = (n = 1) => openRooms().find(r => !r.pl && r.n.length + n <= 6 && !tried.has(r.c) && !(mode === 'room' && r.c === roomCode));
+// ห้องที่ย้ายไปรวมกับห้องอื่นแล้ว รหัสเก่ายังพาไปถูกห้อง
+const movedTo = c => { for (const p of Net.lobby?.peers() || []) { const q = p.presence || {}, n = str(q.rm, 4); if (!p.sameTab && Array.isArray(q.ox) && q.ox.includes(c) && /^[A-Z]{4}$/.test(n)) return n; } return ''; };
 // ปุ่มเดียวจบ: มีห้องรออยู่ก็เข้า ไม่มีก็เปิดใหม่
 async function quick() {
   if (joining || finding) return; finding = true; Snd.init(); tried = new Set(); netUi('กำลังหาห้องของเพื่อน…'); $('quick').disabled = true;
   try {
     await Net.lobby?.ready?.(); const until = performance.now() + 1500; let o; while (!(o = waiting()) && performance.now() < until) await new Promise(r => setTimeout(r, 150));
-    while (o) { tried.add(o.c); if (mode !== 'menu' || await enter(o.c, false)) return; o = waiting(); }
-    if (mode === 'menu' && await enter(newCode(), true)) quickT = performance.now();
+    while (o) { tried.add(o.c); if (mode !== 'menu') return; if (await enter(o.c, false)) { quickT = performance.now(); return; } netUi('กำลังหาห้องของเพื่อน…'); o = waiting(); }
+    for (let n = 0; n < 3 && mode === 'menu'; n++) if (await enter(newCode(), true) || joinErr !== 'taken') break; if (mode === 'room') quickT = performance.now();
   } finally { finding = false; if (mode === 'menu' && Net.lobby) $('quick').disabled = false; }
 }
-// สองคนกดพร้อมกันจนได้คนละห้อง: คนที่เปิดห้องทีหลังและยังอยู่คนเดียวย้ายไปหาห้องแรกเอง
+// กดพร้อมกันหลายคนจนแตกเป็นหลายห้อง: ทั้งห้องที่เปิดทีหลังย้ายไปรวมกับห้องที่เปิดก่อน ถ้ารวมกันไม่เกิน 6 คน
 async function mergeRooms() {
-  if (!quickT || joining || mode !== 'room' || P.length !== 1 || W?.ph !== 'lobby' || performance.now() - quickT < 1200) return;
-  const o = waiting(); if (!o || !(o.t < roomT || o.t === roomT && o.c < roomCode)) return; tried.add(o.c); const back = roomCode; if (!await enter(o.c, false)) await enter(back, true);
+  if (!quickT || joining || mode !== 'room' || W?.ph !== 'lobby' || performance.now() - quickT < 1200) return;
+  const L = openRooms(), my = Math.min(roomT, L.find(r => r.c === roomCode)?.t ?? Infinity), o = waiting(P.length); if (!o || !(o.t < my || o.t === my && o.c < roomCode)) return;
+  tried.add(o.c); if (await enter(o.c, false, true)) quickT = performance.now();
 }
-async function enter(code, creating) {
-  if (joining) return false; quickT = 0; { const q = R; R = null; await q?.leave(); } Snd.init(); let r;
+async function enter(code, creating, moving) { // moving: ยังอยู่ห้องเดิมจนกว่าจะเข้าห้องใหม่ได้จริง
+  if (joining) return false; if (!moving) { quickT = 0; oldCodes = []; const q = R; R = null; await q?.leave(); } else if (!oldCodes.includes(roomCode)) oldCodes = [...oldCodes, roomCode].slice(-3); Snd.init(); let r;
   if (!code) r = new SoloRoom(); else {
     joining = true; netUi('กำลังเชื่อมต่อห้อง…');
     try { const n = 'r-' + code.toLowerCase(); r = await (Net.state === 'p2p' ? Net.lobby.join(n, creating) : Net.lobby.join(n)); if (!creating && Net.state !== 'p2p') { const alone = () => r.peers().every(p => p.sameTab || p.kind === 'agent'), until = performance.now() + 4500; while (alone() && performance.now() < until) await new Promise(q => setTimeout(q, 150)); if (alone()) { await r.leave(); throw { code: 'not_found' }; } } }
-    catch (e) { joining = false; if (mode !== 'menu') setMode('menu'); netUi({ not_permitted: 'บัญชีนี้ยังไม่ได้รับเชิญให้เล่นด้วยกัน ให้เจ้าของเกมกดแชร์แล้วเชิญก่อน', not_granted: 'บัญชีนี้ยังไม่ได้รับเชิญให้เล่นด้วยกัน ให้เจ้าของเกมกดแชร์แล้วเชิญก่อน', limit_reached: 'ระบบห้องเต็ม ลองใหม่อีกครั้ง', full: 'ห้องนี้ครบ 6 คนแล้ว', not_found: 'ไม่พบห้องนี้ ตรวจรหัสอีกครั้ง และดูว่าเพื่อนเปิดเกมรุ่นเดียวกัน', taken: 'รหัสห้องซ้ำ กดสร้างใหม่อีกครั้ง', blocked: 'ต่อกับเพื่อนไม่ได้ เครือข่ายอาจบล็อกไว้ ลองเปลี่ยนไปใช้เน็ตมือถือ', timeout: 'ติดต่อเซิร์ฟเวอร์จับคู่ไม่ได้ ลองใหม่อีกครั้ง', broker: 'ติดต่อเซิร์ฟเวอร์จับคู่ไม่ได้ ลองใหม่อีกครั้ง' }[e?.code] || 'เข้าห้องไม่สำเร็จ ลองใหม่อีกครั้ง'); return false; }
-    joining = false; netUi();
+    catch (e) { joining = false; joinErr = e?.code || ''; if (moving) return false; if (mode !== 'menu') setMode('menu'); netUi({ not_permitted: 'บัญชีนี้ยังไม่ได้รับเชิญให้เล่นด้วยกัน ให้เจ้าของเกมกดแชร์แล้วเชิญก่อน', not_granted: 'บัญชีนี้ยังไม่ได้รับเชิญให้เล่นด้วยกัน ให้เจ้าของเกมกดแชร์แล้วเชิญก่อน', limit_reached: 'ระบบห้องเต็ม ลองใหม่อีกครั้ง', full: 'ห้องนี้ครบ 6 คนแล้ว', not_found: 'ไม่พบห้องนี้ ตรวจรหัสอีกครั้ง และดูว่าเพื่อนเปิดเกมรุ่นเดียวกัน', taken: 'รหัสห้องซ้ำ กดสร้างใหม่อีกครั้ง', blocked: 'ต่อกับเพื่อนไม่ได้ เครือข่ายอาจบล็อกไว้ ลองเปลี่ยนไปใช้เน็ตมือถือ', timeout: 'ติดต่อเซิร์ฟเวอร์จับคู่ไม่ได้ ลองใหม่อีกครั้ง', broker: 'ติดต่อเซิร์ฟเวอร์จับคู่ไม่ได้ ลองใหม่อีกครั้ง' }[e?.code] || 'เข้าห้องไม่สำเร็จ ลองใหม่อีกครั้ง'); return false; }
+    joining = false; netUi(); if (moving) { if (mode !== 'room' || W?.ph !== 'lobby') { r.leave(); return false; } const q = R; R = null; q?.leave(); }
   }
   R = r; roomCode = code; joinedAt = performance.now(); grace = creating || !code ? 0 : 2600; hosting = false; W = null; lastW = null; acts = []; chatSeen = {}; P = []; me.x = SPAWNS[0][0]; me.z = SPAWNS[0][1];
   R.presence({ nm: nick(), ...lookPresence(), ac: null, ch: null, w: null }); netAcc = 1;
-  roomT = Date.now(); plSent = 0; if (code) { Net.lobby.presence({ rm: code, nm: nick(), t: roomT, pl: null }).catch(() => { }); setMode('room'); } else { setMode('room'); act('start', mapSel); }
+  roomT = Date.now(); plSent = 0; if (code) { Net.lobby.presence({ rm: code, nm: nick(), t: roomT, pl: null, ox: oldCodes.length ? oldCodes : null }).catch(() => { }); setMode('room'); } else { setMode('room'); act('start', mapSel); }
   return true;
 }
-async function leave() { const r = R; R = null; W = null; hosting = false; unlock(); clearAvatars(); Net.lobby?.presence({ rm: null, pl: null })?.catch?.(() => { }); setMode('menu'); await r?.leave(); }
+async function leave() { const r = R; R = null; W = null; hosting = false; unlock(); clearAvatars(); Net.lobby?.presence({ rm: null, pl: null, ox: null })?.catch?.(() => { }); setMode('menu'); await r?.leave(); }
 // ระหว่างเล่นหรือพัก เมนูบอกแค่ด่านที่อยู่ ไม่ให้เลือกด่านอื่น
 // หน้าต่างรองของหน้าแรก เปิดได้ทีละอัน ปิดด้วยปุ่ม Esc หรือคลิกข้างนอก
 const SHEETS = ['board', 'files', 'how'];
@@ -4105,7 +4233,7 @@ const okScore = e => Array.isArray(e) && [0, 1, 2, 3, 4].includes(e[0]) && typeo
 const mergeScores = L => { const m = new Map(); for (const e of L.map(okScore)) if (e && !(m.get(e[4])?.[2] <= e[2])) m.set(e[4], e); return [0, 1, 2, 3, 4].flatMap(k => [...m.values()].filter(e => e[0] === k).sort((a, b) => a[2] - b[2]).slice(0, 10)); };
 let board = (() => { try { return mergeScores(JSON.parse(store.get('board', '[]'))); } catch { return []; } })(), boardS = '';
 function setBoard(L) { const n = mergeScores(L), s = JSON.stringify(n); if (s === JSON.stringify(board)) return; board = n; store.set('board', s); shareBoard(); drawBoard(); }
-function shareBoard() { const s = [0, 1, 2, 3, 4].flatMap(k => board.filter(e => e[0] === k).slice(0, 5)); Net.lobby?.presence({ sb: s })?.catch?.(() => { }); }
+function shareBoard() { const s = [0, 1, 2, 3, 4].flatMap(k => board.filter(e => e[0] === k).slice(0, 3)); Net.lobby?.presence({ sb: s })?.catch?.(() => { }); }
 function addScores(w, out) { setBoard([...board, ...out.map(p => [mapNow(), p.nm, w.es[p.id], P.filter(q => q.ready).length, w.seed.toString(36) + '-' + p.nm.slice(0, 14)])]); }
 const mmss = t => `${t / 60 | 0}:${String(t % 60).padStart(2, '0')}`;
 function drawBoard() { const L = board.filter(e => e[0] === mapNow()); $('bname').textContent = MAPS[mapNow()]; for (const id of ['blist', 'elist']) $(id).replaceChildren(...(L.length ? L.slice(0, id === 'blist' ? 10 : 5) : [null]).map(e => { const li = document.createElement('li'); if (!e) { li.textContent = 'ยังไม่มีใครหนีออกไปได้'; li.className = 'none'; return li; } const a = document.createElement('span'), b = document.createElement('b'); a.textContent = `${e[1]} ${e[3] > 1 ? `(ทีม ${e[3]} คน)` : '(คนเดียว)'}`; b.textContent = mmss(e[2]); li.append(a, b); return li; })); $('eboard').hidden = false; }
@@ -4160,8 +4288,8 @@ $('nick').value = store.get('nick', 'เวร' + (10 + Math.random() * 90 | 0))
 $('dressB').onclick = $('dressB2').onclick = () => dressOpen(true); $('dressX').onclick = () => dressOpen(false); $('quality').value = quality; $('quality').addEventListener('change', () => { store.set('q', $('quality').value); quality = $('quality').value; top_ = 4; drops = []; store.set('tier19', ''); setTier(firstTier()); });
 for (const k of ['sens', 'vol']) { $(k).value = store.get(k, $(k).value); $(k).addEventListener('input', () => { store.set(k, $(k).value); if (k === 'vol') Snd.setVol(+$(k).value); }); } Snd.vol = +$('vol').value;
 calm = store.get('calm', calm ? '1' : '0') === '1'; $('calm').checked = calm; $('calm').addEventListener('change', () => { calm = $('calm').checked; store.set('calm', calm ? '1' : '0'); });
-const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; $('make').onclick = () => enter(newCode(), true); $('quick').onclick = quick; $('solo').onclick = () => enter('', true);
-$('joinf').addEventListener('submit', e => { e.preventDefault(); const c = $('rcode').value.toUpperCase().replace(/[^A-Z]/g, ''); if (c.length === 4 && Net.lobby) enter(c, false); else $('rcode').focus(); });
+const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; $('make').onclick = async () => { for (let n = 0; n < 3; n++) if (await enter(newCode(), true) || joinErr !== 'taken') return; }; $('quick').onclick = quick; $('solo').onclick = () => enter('', true);
+$('joinf').addEventListener('submit', e => { e.preventDefault(); const c = $('rcode').value.toUpperCase().replace(/[^A-Z]/g, ''); if (c.length === 4 && Net.lobby) enter(openRooms().some(r => r.c === c) ? c : movedTo(c) || c, false); else $('rcode').focus(); });
 // โฮสต์เป็นเว็บ: ลิงก์ชวนเพื่อนพารหัสห้องไปด้วย
 const inviteUrl = () => location.href.split('#')[0] + '#' + roomCode;
 $('invite').onclick = async () => { try { await navigator.clipboard.writeText(inviteUrl()); $('invite').textContent = 'คัดลอกแล้ว'; } catch { $('ilink').textContent = inviteUrl(); $('ilink').hidden = false; } setTimeout(() => $('invite').textContent = 'คัดลอกลิงก์ชวนเพื่อน', 2000); };
@@ -4181,7 +4309,7 @@ function menuTick() {
 setInterval(() => { menuTick(); }, 400);
 // แท็บที่ถูกซ่อนส่งหน้าที่เจ้าห้องให้คนอื่น ถ้าไม่มีใครรับก็เดินต่อแบบช้าๆ
 document.addEventListener('visibilitychange', () => { if (document.hidden && hosting && P.some(p => !p.me && !(p.f & 16))) { hosting = false; R?.presence({ w: null, f: 16 }); } });
-setInterval(() => { if (document.hidden && R) sync(.25); }, 250);
+setInterval(() => { if (document.hidden && R) sync(.25); }, 250); if (typeof Pulse !== 'undefined') Pulse.fs.add(() => { if (document.hidden && R) sync(.07); });
 
 (async () => {
   try { await Promise.race([Promise.all([document.fonts.load('700 40px Mali', 'กขค1'), document.fonts.load('600 40px Sarabun', 'กขค1'), document.fonts.load('700 40px Srisakdi', 'กขค')]), new Promise(r => setTimeout(r, 5000))]); } catch { }
